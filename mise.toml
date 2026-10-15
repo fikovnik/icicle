@@ -1,0 +1,12 @@
+[tools."github:leanprover/lean4"]
+version = "4.35.0"
+strip_components = 1
+bin_path = "bin"
+platforms.macos-arm64.asset_pattern = "lean-4.35.0-darwin_aarch64.tar.zst"
+
+[tools."github:YosysHQ/oss-cad-suite-build"]
+version = "2026-10-14"
+strip_components = 1
+bin_path = "bin"
+filter_bins = ["yosys", "nextpnr-ice40", "icepack", "iceunpack", "icetime", "iverilog", "vvp"]
+platforms.macos-arm64.asset_pattern = "oss-cad-suite-darwin-arm64-20261014.tgz"

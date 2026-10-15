@@ -1,0 +1,3 @@
+[submodule "external/iCE40HX1K-EVB"]
+	path = external/iCE40HX1K-EVB
+	url = https://github.com/OLIMEX/iCE40HX1K-EVB
