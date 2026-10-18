@@ -1,3 +1,8 @@
+[tools]
+python = "3.12.15"
+uv = "0.12.10"
+"pypi:platformio" = "6.2.0"
+
 [tools."github:leanprover/lean4"]
 version = "4.35.0"
 strip_components = 1
