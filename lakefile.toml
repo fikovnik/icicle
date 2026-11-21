@@ -1,0 +1,16 @@
+name = "icicle"
+version = "0.1.0"
+srcDir = "src"
+defaultTargets = ["Isa", "Hw"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[lean_lib]]
+name = "Isa"
+
+# `Hw.*` matches the root `Hw` and all its submodules, for example `Hw.Gates`.
+[[lean_lib]]
+name = "Hw"
+globs = ["Hw.*"]

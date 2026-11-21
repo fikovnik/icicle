@@ -1,6 +1,0 @@
-name = "hack-reference"
-version = "0.1.0"
-defaultTargets = ["Hack"]
-
-[[lean_lib]]
-name = "Hack"
