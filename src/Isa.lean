@@ -8,9 +8,11 @@ abbrev DAddr := BitVec 16
 
 /-- Instruction set. Each instruction sets `pc := pc + 1`, except `jmp`, `jz`, `call`, and
 `ret`. In the stack effects, `b` is the top word and `a` is the word below it. Popping an empty
-stack returns 0. The first four constructors carry an immediate field. The other 15 are
-operations: words with kind `0000` and the operation in bits 3 to 0. Every data address comes
-from the stack, and no instruction has an address field. -/
+stack returns 0. The first five constructors carry an immediate field. The other 15 are
+operations: words with kind `0000` and the operation in bits 3 to 0. `lw` and `sw` take the
+data address from the stack, while `swa` holds it in its field. Each instruction shrinks the
+stack by at most one word. As a result, the hardware reads only one word from stack memory per
+instruction. -/
 inductive Instr where
   /-- Push the constant `k`, zero-extended to 16 bits. To push a constant of 32768 or more, push
   its bitwise complement and run `not`. -/
@@ -21,6 +23,10 @@ inductive Instr where
   | jz (o : BitVec 12)
   /-- Push `pc + 1` as a 16-bit word, then `pc := a`. The callee returns with `ret`. -/
   | call (a : PAddr)
+  /-- Store a word at address `p`: pop the value `v`, then `ram[p] := v`. `swa` zero-extends `p`
+  to 16 bits, so it writes only to addresses 0 to 4095. A variable write compiles to
+  `<code of e>; swa slot`. Writes at or above the number of data words have no effect. -/
+  | swa (p : BitVec 12)
   /-- No effect. The all-zero word is `nop`, so empty ROM executes as `nop`. -/
   | nop
   /-- Pop `b`, pop `a`, push `a + b`. The sum wraps modulo 65536. -/
@@ -44,17 +50,17 @@ inductive Instr where
   /-- Pop `b`, push `b`, push `b`: a copy of the top word. -/
   | dup
   /-- Pop `b`, pop `a`, push `a`, push `b`, push `a`: a copy of the second word.
-  A `fold` loop header uses it to read the bound. Forth calls it `over`. It is not the JVM
-  `dup2`, which copies the top two words. -/
-  | dup2
+  A `fold` loop header uses it to read the bound. Forth calls it `over`. -/
+  | dup2nd
   /-- Load a word: pop the address `p`, push `ram[p]`. All 16 bits of `p` form the address.
   An address at or above the number of data words reads as 0. A variable read compiles to
   `push slot; lw`. -/
   | lw
-  /-- Store a word: pop the value `v`, pop the address `p`, then `ram[p] := v`. The value is on
-  top, so a compiled store pushes the address first: `push slot; <code of e>; sw`. For `aset`,
-  this matches the M3 evaluation order: the index before the value. Writes at or above the
-  number of data words have no effect. -/
+  /-- Store a word at an address from the stack: pop the value `v`, then `ram[p] := v`. The
+  address `p` sits below `v` and stays on the stack. As a result, `sw` pops only one word, and
+  a compiled store drops the address afterward: `<code of the address>; <code of e>; sw; drop`.
+  For `aset`, this matches the M3 evaluation order: the index before the value. Writes at or
+  above the number of data words have no effect. -/
   | sw
   /-- Pop the result `v`, pop the return address `r`, push `v`, then `pc := r[11:0]`.
   The result stays on top. A compiled function is its body followed by `ret`: `call` pushed `r`,
@@ -66,9 +72,9 @@ deriving Repr, DecidableEq
 
 /-- Decode a word. Every word decodes to an instruction.
 Bit 15 selects `push`. Otherwise bits 14 to 12 select the kind: `000` operation, `001` `jmp`,
-`010` `jz`, `011` `call`. In an operation word, bits 3 to 0 select the operation, and bits 11
-to 4 have no effect. Operation 15 and kinds `100` to `111` are reserved and decode to `nop`.
-The all-zero word is `nop`. -/
+`010` `jz`, `011` `call`, `100` `swa`. In an operation word, bits 3 to 0 select the operation,
+and bits 11 to 4 have no effect. Operation 15 and kinds `101` to `111` are reserved and decode
+to `nop`. The all-zero word is `nop`. -/
 def decode (w : Word) : Instr :=
   if w.msb then .push (w.setWidth 15)
   else
@@ -76,11 +82,12 @@ def decode (w : Word) : Instr :=
     | 0 =>
       match (w.setWidth 4).toNat with
       | 0 => .nop | 1 => .add | 2 => .sub | 3 => .and | 4 => .or | 5 => .not | 6 => .neg
-      | 7 => .eq | 8 => .ltu | 9 => .drop | 10 => .dup | 11 => .dup2 | 12 => .lw
+      | 7 => .eq | 8 => .ltu | 9 => .drop | 10 => .dup | 11 => .dup2nd | 12 => .lw
       | 13 => .sw | 14 => .ret | _ => .nop
     | 1 => .jmp (w.setWidth 12)
     | 2 => .jz (w.setWidth 12)
     | 3 => .call (w.setWidth 12)
+    | 4 => .swa (w.setWidth 12)
     | _ => .nop
 
 /-- Encode an instruction as a 4-bit kind followed by a 12-bit field. Exception: `push` sets
@@ -91,6 +98,7 @@ def encode : Instr → Word
   | .jmp o  => 1#4 ++ o
   | .jz o   => 2#4 ++ o
   | .call a => 3#4 ++ a
+  | .swa p  => 4#4 ++ p
   | .nop    => 0x0000
   | .add    => 0x0001
   | .sub    => 0x0002
@@ -102,7 +110,7 @@ def encode : Instr → Word
   | .ltu    => 0x0008
   | .drop   => 0x0009
   | .dup    => 0x000A
-  | .dup2   => 0x000B
+  | .dup2nd => 0x000B
   | .lw     => 0x000C
   | .sw     => 0x000D
   | .ret    => 0x000E
@@ -150,6 +158,8 @@ def step (rom : PAddr → Word) (n : Nat) (s : State) : State :=
   | .jmp o  => { s with pc := s.pc + o }
   | .jz o   => { s with pc := if b = 0 then s.pc + o else next, stack := s₁ }
   | .call t => { s with pc := t, stack := next.setWidth 16 :: s.stack }
+  -- The value is on top. The address is the field.
+  | .swa p  => { pc := next, stack := s₁, ram := write n s.ram (p.setWidth 16) b }
   | .nop    => { s with pc := next }
   | .add    => { s with pc := next, stack := (a + b) :: s₂ }
   | .sub    => { s with pc := next, stack := (a - b) :: s₂ }
@@ -161,10 +171,10 @@ def step (rom : PAddr → Word) (n : Nat) (s : State) : State :=
   | .ltu    => { s with pc := next, stack := (if a < b then 1 else 0) :: s₂ }
   | .drop   => { s with pc := next, stack := s₁ }
   | .dup    => { s with pc := next, stack := b :: b :: s₁ }
-  | .dup2   => { s with pc := next, stack := a :: b :: a :: s₂ }
+  | .dup2nd => { s with pc := next, stack := a :: b :: a :: s₂ }
   | .lw     => { s with pc := next, stack := read n s.ram b :: s₁ }
-  -- The value is on top, the address below it. A store pushes the address first.
-  | .sw     => { pc := next, stack := s₂, ram := write n s.ram a b }
+  -- The value is on top, the address below it. The address stays: the new stack is `s₁`, not `s₂`.
+  | .sw     => { pc := next, stack := s₁, ram := write n s.ram a b }
   -- The result is on top, the return address below it. The result stays.
   | .ret    => { s with pc := a.setWidth 12, stack := b :: s₂ }
 
