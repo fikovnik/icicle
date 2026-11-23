@@ -222,6 +222,11 @@ def append (hi : Bus α k) (lo : Bus α m) : Bus α (k + m) :=
 def zeroExtend (zero : α) (a : Bus α m) : Bus α (k + m) :=
   ofFn (k + m) fun i => if h : i < m then a[i.1] else zero
 
+/-- Places wire `a` at bit 0 and wire `zero` at every higher bit. Because the test `i.1 = 0`
+inspects the bit index and not a wire, `ofBit` preserves parametricity. When `n` is 0, the bus is
+empty. -/
+def ofBit (zero a : α) : Bus α n := ofFn n fun i => if i.1 = 0 then a else zero
+
 /-- `take m` gives the low `m` bits. The proof compares bit `i`. Bit `i` of the right side is bit
 `i` of `a.toBitVec`. For this step, `simp` needs the bound `i < k + m`, and `omega` proves it. -/
 @[simp] theorem toBitVec_take (m : Nat) (a : Bus Bool (k + m)) :
@@ -247,6 +252,13 @@ is 0. -/
 @[simp] theorem toBitVec_zeroExtend (a : Bus Bool m) :
     (zeroExtend false a : Bus Bool (k + m)).toBitVec = a.toBitVec.setWidth (k + m) := by
   ext i h; by_cases hm : i < m <;> simp [zeroExtend, hm, BitVec.getLsbD_eq_decide_getElem]
+
+/-- `ofBit false a` evaluates to 1 when `a` is 1 and 0 otherwise. The proof compares bit `i`, and
+`cases a` splits on the two values of `a`. Then `simp` applies the core lemma `BitVec.getElem_one`,
+which states that bit `i` of `1` is 1 if and only if `i = 0`. -/
+@[simp] theorem toBitVec_ofBit (a : Bool) :
+    (ofBit false a : Bus Bool n).toBitVec = if a then 1 else 0 := by
+  ext i; cases a <;> simp [ofBit]
 
 /-! ## Examples -/
 
