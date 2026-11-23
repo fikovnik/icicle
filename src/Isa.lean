@@ -6,12 +6,51 @@ abbrev PAddr := BitVec 12
 /-- A data address: 16 bits, the width of a stack word. The platform defines the valid addresses. -/
 abbrev DAddr := BitVec 16
 
+/-- The eight ALU operations. The instruction `alu op` executes the operation `op`. -/
+inductive AluOp where
+  /-- Pop `b`, pop `a`, push `a + b`. The sum wraps modulo 65536. -/
+  | add
+  /-- Pop `b`, pop `a`, push `a - b`. The difference wraps modulo 65536. -/
+  | sub
+  /-- Pop `b`, pop `a`, push the bitwise AND `a &&& b`. On the `bool` values 0 and 1, this is logical AND. -/
+  | and
+  /-- Pop `b`, pop `a`, push the bitwise OR `a ||| b`. On the `bool` values 0 and 1, this is logical OR. -/
+  | or
+  /-- Pop `b`, push the bitwise complement `~~~b`. This is not `bool` negation: `~~~1 = 0xFFFE`. -/
+  | not
+  /-- Pop `b`, push the two's complement `-b`, which is `0 - b`. -/
+  | neg
+  /-- Pop `b`, pop `a`, push 1 if `a = b`, else 0. The result is a `bool` value. -/
+  | eq
+  /-- Pop `b`, pop `a`, push 1 if `a < b` as unsigned numbers, else 0. The result is a `bool` value. -/
+  | ltu
+deriving Repr, DecidableEq
+
+/-- Evaluate an ALU operation on the second word `a` and the top word `b`. The definition is
+polymorphic over bit width `n` because the ALU circuit theorem quantifies over width. `not` and
+`neg` ignore `a`. -/
+def AluOp.eval {n : Nat} : AluOp → BitVec n → BitVec n → BitVec n
+  | .add, a, b => a + b
+  | .sub, a, b => a - b
+  | .and, a, b => a &&& b
+  | .or,  a, b => a ||| b
+  | .not, _, b => ~~~b
+  | .neg, _, b => -b
+  | .eq,  a, b => if a = b then 1 else 0
+  | .ltu, a, b => if a < b then 1 else 0
+
+/-- `not` and `neg` are unary: they pop one word. The other six operations pop two words. -/
+def AluOp.unary : AluOp → Bool
+  | .not | .neg => true
+  | _ => false
+
 /-- Instruction set. Each instruction sets `pc := pc + 1`, except `jmp`, `jz`, `call`, and
 `ret`. In the stack effects, `b` is the top word and `a` is the word below it. Popping an empty
-stack returns 0. The first five constructors carry an immediate field. The other 15 are
-operations: words with kind `0000` and the operation in bits 3 to 0. `lw` and `sw` take the
-data address from the stack, while `swa` holds it in its field. Each instruction shrinks the
-stack by at most one word. As a result, the hardware reads only one word from stack memory per
+stack returns 0. The first five constructors carry an immediate field. The other constructors
+encode the 15 operations: words with kind `0000` and the operation in bits 3 to 0. The
+constructor `alu op` encodes eight of them, one per `op`. `lw` and `sw` take the data address
+from the stack, while `swa` holds it in its field. Each instruction shrinks the stack by at
+most one word. As a result, the hardware reads only one word from stack memory per
 instruction. -/
 inductive Instr where
   /-- Push the constant `k`, zero-extended to 16 bits. To push a constant of 32768 or more, push
@@ -29,22 +68,8 @@ inductive Instr where
   | swa (p : BitVec 12)
   /-- No effect. The all-zero word is `nop`, so empty ROM executes as `nop`. -/
   | nop
-  /-- Pop `b`, pop `a`, push `a + b`. The sum wraps modulo 65536. -/
-  | add
-  /-- Pop `b`, pop `a`, push `a - b`. The difference wraps modulo 65536. -/
-  | sub
-  /-- Pop `b`, pop `a`, push the bitwise AND `a &&& b`. On the `bool` values 0 and 1, this is logical AND. -/
-  | and
-  /-- Pop `b`, pop `a`, push the bitwise OR `a ||| b`. On the `bool` values 0 and 1, this is logical OR. -/
-  | or
-  /-- Pop `b`, push the bitwise complement `~~~b`. This is not `bool` negation: `~~~1 = 0xFFFE`. -/
-  | not
-  /-- Pop `b`, push the two's complement `-b`, which is `0 - b`. -/
-  | neg
-  /-- Pop `b`, pop `a`, push 1 if `a = b`, else 0. The result is a `bool` value. -/
-  | eq
-  /-- Pop `b`, pop `a`, push 1 if `a < b` as unsigned numbers, else 0. The result is a `bool` value. -/
-  | ltu
+  /-- The operation `op`: pop `b`, pop `a` if `op.unary` is false, then push `op.eval a b`. -/
+  | alu (op : AluOp)
   /-- Pop one word. Compiled `seq e₁ e₂` uses it to discard the value of `e₁`. -/
   | drop
   /-- Pop `b`, push `b`, push `b`: a copy of the top word. -/
@@ -70,19 +95,27 @@ deriving Repr, DecidableEq
 
 /-! ## Encoding -/
 
+/-- Map a 3-bit code to an ALU operation. The code is bits 2 to 0 of the operation word, and
+the ALU circuit uses these three bits as its select wires. The operation word for `ltu` is 8,
+so its code is 0. -/
+def AluOp.ofCode : BitVec 3 → AluOp
+  | 0 => .ltu | 1 => .add | 2 => .sub | 3 => .and | 4 => .or | 5 => .not | 6 => .neg | 7 => .eq
+
 /-- Decode a word. Every word decodes to an instruction.
 Bit 15 selects `push`. Otherwise bits 14 to 12 select the kind: `000` operation, `001` `jmp`,
 `010` `jz`, `011` `call`, `100` `swa`. In an operation word, bits 3 to 0 select the operation,
-and bits 11 to 4 have no effect. Operation 15 and kinds `101` to `111` are reserved and decode
-to `nop`. The all-zero word is `nop`. -/
+and bits 11 to 4 have no effect. Operations 1 to 8 are `alu` operations, and `AluOp.ofCode`
+decodes the operation from bits 2 to 0. Operation 15 and kinds `101` to `111` are reserved and
+decode to `nop`. The all-zero word is `nop`. -/
 def decode (w : Word) : Instr :=
   if w.msb then .push (w.setWidth 15)
   else
     match (w.extractLsb' 12 4).toNat with
     | 0 =>
       match (w.setWidth 4).toNat with
-      | 0 => .nop | 1 => .add | 2 => .sub | 3 => .and | 4 => .or | 5 => .not | 6 => .neg
-      | 7 => .eq | 8 => .ltu | 9 => .drop | 10 => .dup | 11 => .dup2nd | 12 => .lw
+      | 0 => .nop
+      | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 => .alu (.ofCode (w.setWidth 3))
+      | 9 => .drop | 10 => .dup | 11 => .dup2nd | 12 => .lw
       | 13 => .sw | 14 => .ret | _ => .nop
     | 1 => .jmp (w.setWidth 12)
     | 2 => .jz (w.setWidth 12)
@@ -100,14 +133,14 @@ def encode : Instr → Word
   | .call a => 3#4 ++ a
   | .swa p  => 4#4 ++ p
   | .nop    => 0x0000
-  | .add    => 0x0001
-  | .sub    => 0x0002
-  | .and    => 0x0003
-  | .or     => 0x0004
-  | .not    => 0x0005
-  | .neg    => 0x0006
-  | .eq     => 0x0007
-  | .ltu    => 0x0008
+  | .alu .add => 0x0001
+  | .alu .sub => 0x0002
+  | .alu .and => 0x0003
+  | .alu .or  => 0x0004
+  | .alu .not => 0x0005
+  | .alu .neg => 0x0006
+  | .alu .eq  => 0x0007
+  | .alu .ltu => 0x0008
   | .drop   => 0x0009
   | .dup    => 0x000A
   | .dup2nd => 0x000B
@@ -116,11 +149,14 @@ def encode : Instr → Word
   | .ret    => 0x000E
 
 /-- Round-trip property: `decode` inverts `encode`. An operation word is a closed term, so
-`decide` evaluates it. A constructor with a field needs two or three rewrites of an appended
-word: the most significant bit, the kind (not for `push`), and the field.
+`decide` evaluates it. For `alu op`, `cases op` gives eight closed words, and `decide`
+evaluates each one. A constructor with a field needs two or three rewrites of an appended word:
+the most significant bit, the kind (not for `push`), and the field.
 This is a `simp` lemma, so `simp [step]` decodes the words of a concrete program. -/
 @[simp] theorem decode_encode (i : Instr) : decode (encode i) = i := by
-  cases i <;> first
+  cases i
+  case alu op => cases op <;> decide
+  all_goals first
     | decide
     | (rw [decode, encode, BitVec.msb_append, BitVec.setWidth_append_eq_right]; rfl)
     | (rw [decode, encode, BitVec.msb_append, BitVec.extractLsb'_append_eq_left,
@@ -161,14 +197,7 @@ def step (rom : PAddr → Word) (n : Nat) (s : State) : State :=
   -- The value is on top. The address is the field.
   | .swa p  => { pc := next, stack := s₁, ram := write n s.ram (p.setWidth 16) b }
   | .nop    => { s with pc := next }
-  | .add    => { s with pc := next, stack := (a + b) :: s₂ }
-  | .sub    => { s with pc := next, stack := (a - b) :: s₂ }
-  | .and    => { s with pc := next, stack := (a &&& b) :: s₂ }
-  | .or     => { s with pc := next, stack := (a ||| b) :: s₂ }
-  | .not    => { s with pc := next, stack := (~~~b) :: s₁ }
-  | .neg    => { s with pc := next, stack := (-b) :: s₁ }
-  | .eq     => { s with pc := next, stack := (if a = b then 1 else 0) :: s₂ }
-  | .ltu    => { s with pc := next, stack := (if a < b then 1 else 0) :: s₂ }
+  | .alu op => { s with pc := next, stack := op.eval a b :: if op.unary then s₁ else s₂ }
   | .drop   => { s with pc := next, stack := s₁ }
   | .dup    => { s with pc := next, stack := b :: b :: s₁ }
   | .dup2nd => { s with pc := next, stack := a :: b :: a :: s₂ }
@@ -189,7 +218,7 @@ example :
    let rom : PAddr -> Word
      | 0 => encode (.push 2)
      | 1 => encode (.push 3)
-     | 2 => encode .add
+     | 2 => encode (.alu .add)
      | _ => encode .nop;
 
     (run rom 0 init 3).pc = 3 ∧
