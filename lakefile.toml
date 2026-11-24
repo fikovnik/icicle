@@ -7,8 +7,10 @@ defaultTargets = ["Isa", "Hw", "emit"]
 autoImplicit = false
 relaxedAutoImplicit = false
 
+# `Isa.*` matches the root `Isa` and all its submodules, for example `Isa.Stack`.
 [[lean_lib]]
 name = "Isa"
+globs = ["Isa.*"]
 
 # `Hw.*` matches the root `Hw` and all its submodules, for example `Hw.Gates`.
 [[lean_lib]]
