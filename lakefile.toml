@@ -1,7 +1,7 @@
 name = "icicle"
 version = "0.1.0"
 srcDir = "src"
-defaultTargets = ["Isa", "Hw"]
+defaultTargets = ["Isa", "Hw", "emit"]
 
 [leanOptions]
 autoImplicit = false
@@ -14,3 +14,8 @@ name = "Isa"
 [[lean_lib]]
 name = "Hw"
 globs = ["Hw.*"]
+
+# The program `emit` writes the Verilog files to `build/`. Its root is `src/Emit.lean`.
+[[lean_exe]]
+name = "emit"
+root = "Emit"
