@@ -3,9 +3,10 @@ import Hw
 /-!
 # Emit
 
-This program writes the ALU, the demo, their test benches, and the demo pin file to `build/`.
-`Circuit.eval` computes the expected value for each test vector. `make emit` runs this program in
-the root folder.
+This program writes the Verilog files for the ALU, demo, computer, and machine, along with their
+test benches, to `build/`. It also writes the demo pin file and the test program ROM words.
+`Circuit.eval` computes the expected value for each test vector. `Computer.tick Computer.fn`
+computes the expected machine registers. `make emit` runs this program in the root folder.
 -/
 
 open Hw
@@ -25,8 +26,49 @@ def aluVectors : List (BitVec 35) :=
     corners.flatMap (fun a => corners.map (a, ·)) ++ (randoms.take 25).zip (randoms.drop 25)
   (List.range 8).flatMap fun op => pairs.map fun (a, b) => BitVec.ofNat 3 op ++ a ++ b
 
+/-- Test program for the machine. It uses all 13 forms of `Instr`, and each instruction takes its
+operands from the stack. Each line comment shows the instruction address and the resulting stack,
+top first. The program tests these cases:
+
+* The function at address 1 computes `2 * x` for argument `x` below its return address. Inside it,
+  the stack reaches four words, so `alu add` and `ret` both read from stack memory.
+* Data address 2000 is beyond the 1024 data words. Data memory aliases it to address 976 (2000
+  modulo 1024), which holds 4. `lw` must return 0, and `sw` must not overwrite word 976.
+* The `nop` before the last `lw` guards against a read-address bug. During fetch, the data memory
+  write address comes from the previous instruction word. After `push 976`, that address is 976.
+  After `nop`, it is 0. A machine that reads data memory at its write address returns the wrong
+  word. -/
+def testProgram : List Isa.Instr := [
+  .jmp 5,          --  0: []          jump over the function
+  .dup2nd,         --  1: [x, r, x]   the function
+  .dup,            --  2: [x, x, r, x]
+  .alu .add,       --  3: [2x, r, x]
+  .ret,            --  4: [2x, x]     pc := r
+  .push 5,         --  5: [5]
+  .call 1,         --  6: [7, 5]      after the function: [10, 5]
+  .alu .sub,       --  7: [0xFFFB]    5 - 10
+  .alu .not,       --  8: [4]
+  .swa 976,        --  9: []          word at 976 is 4
+  .push 2000,      -- 10: [2000]
+  .lw,             -- 11: [0]
+  .push 2000,      -- 12: [2000, 0]
+  .push 9,         -- 13: [9, 2000, 0]
+  .sw,             -- 14: [2000, 0]   no write
+  .drop,           -- 15: [0]
+  .jz 2,           -- 16: []          pc := 18
+  .push 1,         -- 17:             not executed
+  .push 976,       -- 18: [976]
+  .nop,            -- 19: [976]
+  .lw,             -- 20: [4]
+  .jmp 0]          -- 21: [4]         halt loop
+
+/-- ROM image for the test program: program words starting at address 0, and 0 (`nop`) at all
+other addresses. -/
+def testRom (a : BitVec 11) : Isa.Word := (testProgram.map Isa.encode).getD a.toNat 0
+
 /-- Entry point that writes the output files. BUT1 is pin 41, BUT2 is pin 42, LED1 is pin 40, and
-LED2 is pin 51. -/
+LED2 is pin 51. The machine test bench runs two clock edges per instruction of the test program,
+plus 4 extra edges in the halt loop. -/
 def main : IO Unit := do
   IO.FS.createDirAll "build"
   IO.FS.writeFile "build/alu.v" (verilog "alu" aluFlat)
@@ -34,3 +76,8 @@ def main : IO Unit := do
   IO.FS.writeFile "build/demo.v" (verilog "demo" demo)
   IO.FS.writeFile "build/demo_tb.v" (testbench "demo" demo [0, 1, 2, 3])
   IO.FS.writeFile "build/demo.pcf" (pcf [41, 42] [40, 51])
+  IO.FS.writeFile "build/computer.v" (verilog "computer" computerFlat)
+  IO.FS.writeFile "build/machine.v" machine
+  IO.FS.writeFile "build/machine_tb.v"
+    (machineBench testRom "build/prog.hex" (2 * testProgram.length + 4))
+  IO.FS.writeFile "build/prog.hex" (romHex testRom)

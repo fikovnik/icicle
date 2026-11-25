@@ -19,6 +19,8 @@ sim: emit
 	vvp -n build/alu_tb.vvp
 	iverilog -g2012 -o build/demo_tb.vvp build/demo.v build/demo_tb.v
 	vvp -n build/demo_tb.vvp
+	iverilog -g2012 -o build/machine_tb.vvp build/computer.v build/machine.v build/machine_tb.v
+	vvp -n build/machine_tb.vvp
 
 bitstream: emit
 	yosys -q -p 'synth_ice40 -top demo -json build/demo.json' build/demo.v
