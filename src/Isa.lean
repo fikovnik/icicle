@@ -99,27 +99,27 @@ circuit takes these three bits as its select wires. The word of `ltu` is 8, thus
 def AluOp.ofCode : BitVec 3 → AluOp
   | 0 => .ltu | 1 => .add | 2 => .sub | 3 => .and | 4 => .or | 5 => .not | 6 => .neg | 7 => .eq
 
-/-- Decode a word. Every word decodes to an instruction.
-Bit 15 selects `push`. Otherwise bits 14 to 12 select the kind: `000` an operation, `001` `jmp`,
-`010` `jz`, `011` `call`, `100` `swa`. In an operation word, bits 3 to 0 select the operation, and
-bits 11 to 4 have no effect. The operations 1 to 8 are `alu` operations, and `AluOp.ofCode` gives
-the operation from bits 2 to 0. The operation 15 and the kinds `101` to `111` are reserved and
-decode to `nop`. The all-zero word is `nop`. -/
+/-- The instruction of an operation word. `o` is bits 3 to 0 of the word. The operations 1 to 8
+are `alu` operations, and `AluOp.ofCode` gives the operation from bits 2 to 0. The operation 15
+is reserved and decodes to `nop`. -/
+def Instr.ofOp (o : BitVec 4) : Instr :=
+  match o with
+  | 0 => .nop | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 => .alu (.ofCode (o.setWidth 3))
+  | 9 => .drop | 10 => .dup | 11 => .dup2nd | 12 => .lw | 13 => .sw | 14 => .ret | _ => .nop
+
+/-- Decode a word. Every word decodes to an instruction. Bit 15 selects `push`. Otherwise bits 15
+to 12, as a 4-bit value, select the kind: `0` an operation, `1` `jmp`, `2` `jz`, `3` `call`, `4`
+`swa`. For the kind 0, bits 3 to 0 select the operation through `Instr.ofOp`, and bits 11 to 4
+have no effect. The kinds 5 to 7 are reserved and decode to `nop`. The all-zero word is `nop`. -/
 def decode (w : Word) : Instr :=
-  if w.msb then .push (w.setWidth 15)
-  else
-    match (w.extractLsb' 12 4).toNat with
-    | 0 =>
-      match (w.setWidth 4).toNat with
-      | 0 => .nop
-      | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 => .alu (.ofCode (w.setWidth 3))
-      | 9 => .drop | 10 => .dup | 11 => .dup2nd | 12 => .lw
-      | 13 => .sw | 14 => .ret | _ => .nop
-    | 1 => .jmp (w.setWidth 12)
-    | 2 => .jz (w.setWidth 12)
-    | 3 => .call (w.setWidth 12)
-    | 4 => .swa (w.setWidth 12)
-    | _ => .nop
+  if w.msb then .push (w.setWidth 15) else
+  match w.extractLsb' 12 4 with
+  | 0 => .ofOp (w.setWidth 4)
+  | 1 => .jmp (w.setWidth 12)
+  | 2 => .jz (w.setWidth 12)
+  | 3 => .call (w.setWidth 12)
+  | 4 => .swa (w.setWidth 12)
+  | _ => .nop
 
 /-- Encode an instruction: a 4-bit kind, then the 12-bit field. Exception: `push` sets bit 15 and
 puts its 15-bit constant in bits 14 to 0. An operation word has the kind `0000` and its operation

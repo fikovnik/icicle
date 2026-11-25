@@ -9,9 +9,9 @@ The ALU implements the eight operations of `Isa.AluOp` on two buses of `n` wires
 word of the stack and `a` is the word below it, the same as in `Isa.step`.
 
 The select bus `op` has three wires: the code of `Isa.AluOp.ofCode`, bits 2 to 0 of the operation
-word. `Isa.decode` decodes the operation from the same three bits of the word, with
-`AluOp.ofCode (w.setWidth 3)`. Thus the CPU can connect these bits of the instruction to `op` with
-no gate. The operation word of `ltu` is 8, thus its code is 0.
+word. `Isa.decode` decodes the operation from the same three bits of the word, through
+`Isa.Instr.ofOp` and `AluOp.ofCode`. Thus the CPU can connect these bits of the instruction to
+`op` with no gate. The operation word of `ltu` is 8, thus its code is 0.
 
 | code      | 0     | 1     | 2     | 3     | 4    | 5     | 6     | 7    |
 | --------- | ----- | ----- | ----- | ----- | ---- | ----- | ----- | ---- |
