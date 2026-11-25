@@ -1,24 +1,43 @@
 import Isa.Stack
 
 /-!
-# The cycle model of the CPU: a table of words
+# The cycle model of the computer: a table of words
 
-This file models the CPU as functions on `BitVec`, without gates. It is step 8 of `docs/plan.md`:
-the cycle model. It proves link 6 of the proof chain: two clock edges execute one `Isa.step` when
-the stack premise of step 7 holds.
+This file models the computer as functions on `BitVec`, without gates. It is step 8 of
+`docs/plan.md`, the cycle model. Step 10 gave the memories their real sizes. The file proves link
+6 of the proof chain: two clock edges execute one `Isa.step` when the stack premise of step 7
+holds.
 
-The CPU has the registers `pc`, `t`, `n`, `sp`, and `phase`. Each memory has a synchronous read:
-it reads at each clock edge, and the CPU receives the word on the next cycle. As a result, each
-instruction takes two cycles:
+The file has four parts:
+
+* The CPU cycle model. `Regs` holds the registers `pc`, `t`, `n`, `sp`, and `phase`. `cycle`
+  computes the `Out` result of one cycle: the next registers and the two write ports.
+* The block RAM model. `Port` holds the control signals of a memory at one clock edge, and
+  `Port.tick` returns the memory contents after that edge.
+* The computer. It has three memories: a 2048-word ROM, a 256-word stack memory, and a 1024-word
+  data memory. `Computer.cycle` wraps `cycle` with the memory-size logic. `Computer.State` holds
+  the registers, the read data, and the two writable memories. `Computer.tick` models one clock
+  edge, and `Computer.run` models `k` clock edges.
+* Link 6: `Computer.tick_tick`.
+
+Each memory has a synchronous read: it reads at each clock edge, and the CPU receives the word on
+the next cycle. As a result, each instruction takes two cycles:
 
 * The fetch cycle (`phase = false`) only sets `phase`. The edge at its end reads `rom[pc]`,
   `stk[sp - 1]`, and the data word at address `t`.
 * The execute cycle (`phase = true`) uses those three words. `cycle` has one line per instruction,
   and each line calls a helper for its stack change: `grow`, `keep`, or `shrink`.
 
-The proof of `tick_tick` splits into one case per instruction. No case needs custom reasoning:
-each case only applies the stack lemma for its kind. `grow_eq` and `shrink_eq` describe the stack
-after instructions that change `sp`. Then Lean reduces both sides of each case.
+The data memory has one subtlety. It reads at address `t` on every clock edge, but it holds only
+1024 words. On the cycle after the read, `Computer.cycle` tests `t < 1024`. When `t` is 1024 or
+greater, the CPU receives 0 instead. This test still sees the read address because the fetch cycle
+does not modify `t`. After an execute-cycle edge, `t` can change while the read data reflects the
+old `t`. That stale word has no effect because the fetch cycle ignores it.
+
+The proof of `Computer.tick_tick` splits into one case per instruction. No case needs custom
+reasoning: each case only applies the stack lemma for its kind. `grow_eq` and `shrink_eq`
+describe the stack after instructions that change `sp`, and `read_data` and `write_data` simplify
+the data words. Then Lean reduces both sides of each case.
 -/
 
 namespace Hw
@@ -84,43 +103,91 @@ def cycle (r : Regs) (ir c m : Word) : Out :=
     | .swa p  => { shrink r.n pc1 with dataWrite := some (p.setWidth 16, r.t) }
     | .sw     => { shrink r.n pc1 with dataWrite := some (r.n, r.t) }
 
-/-- The machine state: the registers, the read data from the three memories, and the two writable
-memories. Because the ROM is read-only, it is a parameter of `tick` rather than a field of
-`Machine`. -/
-structure Machine where
-  regs : Regs
-  ir : Word
-  c : Word
-  m : Word
-  stk : BitVec 8 → Word
-  ram : DAddr → Word
-
-/-- One clock edge. `cycle` uses the read data from the previous edge. At this edge, each memory
-reads at the address that the registers hold before the edge. The read is read-before-write: a
-write at the same edge does not alter the word it reads. `n` is the number of data words, as in
-`Isa.step`. -/
-def tick (rom : PAddr → Word) (n : Nat) (s : Machine) : Machine :=
-  let o := cycle s.regs s.ir s.c s.m
-  { regs := o.next
-    ir := rom s.regs.pc
-    c := s.stk (s.regs.sp - 1)
-    m := read n s.ram s.regs.t
-    stk := if o.stackWe then fun a => if a = s.regs.sp then s.regs.n else s.stk a else s.stk
-    ram := match o.dataWrite with
-      | some (a, v) => write n s.ram a v
-      | none => s.ram }
-
 /-- The stack memory words below address `k`, from address `k - 1` down to 0. -/
 def below (stk : BitVec 8 → Word) : Nat → List Word
   | 0 => []
   | k + 1 => stk (BitVec.ofNat 8 k) :: below stk k
 
-/-- The ISA state that the machine represents (the abstraction function). The ISA stack is the
+/-! ## The computer -/
+
+/-- Control signals for a `2 ^ a`-word memory at one clock edge: the read address, plus an
+optional write (address and word). -/
+structure Port (a : Nat) where
+  read : BitVec a
+  write : Option (BitVec a × Word)
+
+/-- One clock edge of a memory: the memory contents after the edge. `some (w, v)` stores `v` at
+address `w`, while `Computer.tick` performs the read. This function is part of the trusted
+base. -/
+def Port.tick {a : Nat} : Port a → (BitVec a → Word) → BitVec a → Word
+  | ⟨_, some (w, v)⟩, mem => fun x => if x = w then v else mem x
+  | ⟨_, none⟩, mem => mem
+
+namespace Computer
+
+/-- The result of one computer cycle: the next registers, the ROM read address, and the memory
+control signals. The control signals drive the 256-word stack memory and the 1024-word data
+memory, and the ROM holds 2048 words. -/
+structure Out where
+  next : Regs
+  rom : BitVec 11
+  stk : Port 8
+  ram : Port 10
+
+/-- One word-level cycle of the computer: the CPU cycle plus the memory-size logic. Reading a data
+address of 1024 or greater returns 0, and writing there has no effect. The data memory reads at
+address `t` during the fetch cycle. Because the fetch cycle does not change `t`, the execute cycle
+tests the same `t`. -/
+def cycle (r : Regs) (ir c m : Word) : Out :=
+  let o := Hw.cycle r ir c (if r.t.toNat < 1024 then m else 0)
+  { next := o.next
+    rom := r.pc.setWidth 11
+    stk := ⟨r.sp - 1, if o.stackWe then some (r.sp, r.n) else none⟩
+    ram := ⟨r.t.setWidth 10, o.dataWrite.bind fun (a, v) =>
+      if a.toNat < 1024 then some (a.setWidth 10, v) else none⟩ }
+
+/-- The computer state: the registers, the read data from the three memories, and the two writable
+memories. -/
+structure State where
+  regs : Regs
+  ir : Word
+  c : Word
+  m : Word
+  stk : BitVec 8 → Word
+  ram : BitVec 10 → Word
+
+/-- One clock edge. `f` is the combinational logic, either the gate circuit or its word-level
+model. `tick` adds no logic of its own. It feeds the registers and read data into `f` and routes
+the output of `f` to the flip-flops and memories. The memories are read-before-write: `s.stk` and
+`s.ram` hold the pre-write contents.
+
+Together with `Port.tick`, this function models the flip-flops and block RAMs. It is part of the
+trusted base: no proof shows that the FPGA behaves as this function specifies. -/
+def tick (f : Regs → Word → Word → Word → Out) (rom : BitVec 11 → Word) (s : State) : State :=
+  let o := f s.regs s.ir s.c s.m
+  ⟨o.next, rom o.rom, s.stk o.stk.read, s.ram o.ram.read, o.stk.tick s.stk, o.ram.tick s.ram⟩
+
+/-- `k` clock edges from `s`. As in `Isa.run`, the recursion applies the first edge first. -/
+def run (f : Regs → Word → Word → Word → Out) (rom : BitVec 11 → Word) (s : State) : Nat → State
+  | 0 => s
+  | k + 1 => run f rom (tick f rom s) k
+
+/-- The ISA data words: 1024 words of data memory, and 0 at all other addresses. -/
+def data (ram : BitVec 10 → Word) (a : DAddr) : Word :=
+  if a.toNat < 1024 then ram (a.setWidth 10) else 0
+
+/-- The ISA program backed by a 2048-word ROM. Bit 11 of `pc` has no effect on the fetched word. -/
+def program (rom : BitVec 11 → Word) : PAddr → Word := fun pc => rom (pc.setWidth 11)
+
+/-- The ISA state that the computer represents (the abstraction function). The ISA stack is the
 first `sp` words of `t :: n :: stk[sp - 1] :: ... :: stk[0]`. As a result, the third stack word is
 at address `sp - 1` of stack memory. When the stack has fewer than two words, `take` drops the
-registers that hold no stack word. -/
-def Machine.abs (s : Machine) : State :=
-  ⟨s.regs.pc, (s.regs.t :: s.regs.n :: below s.stk s.regs.sp.toNat).take s.regs.sp.toNat, s.ram⟩
+registers that hold no stack word. `data` provides the data words. -/
+def State.abs (s : State) : Isa.State :=
+  ⟨s.regs.pc, (s.regs.t :: s.regs.n :: below s.stk s.regs.sp.toNat).take s.regs.sp.toNat,
+    data s.ram⟩
+
+end Computer
 
 /-! ## The stack memory -/
 
@@ -130,9 +197,9 @@ theorem length_below (stk : BitVec 8 → Word) (k : Nat) : (below stk k).length 
   | zero => rfl
   | succ k ih => rw [below, List.length_cons, ih]
 
-/-- The ISA stack of `Machine.abs` has `sp` words (here `k` stands for `sp`). The list before
-`take` has `k + 2` words, so `take` keeps `k` words. `rw` rewrites the lengths, and `omega` proves
-`min k (k + 1 + 1) = k`. -/
+/-- The ISA stack of `Computer.State.abs` has `sp` words (here `k` stands for `sp`). The list
+before `take` has `k + 2` words, so `take` keeps `k` words. `rw` rewrites the lengths, and `omega`
+proves `min k (k + 1 + 1) = k`. -/
 theorem length_stack (t n : Word) (stk : BitVec 8 → Word) (k : Nat) :
     ((t :: n :: below stk k).take k).length = k := by
   rw [List.length_take, List.length_cons, List.length_cons, length_below]
@@ -199,12 +266,47 @@ theorem shrink_eq {x : Word} {sp : BitVec 8} {stk : BitVec 8 → Word} (h : 0 < 
     omega
   rw [← below_succ, h1, Nat.sub_add_cancel h]
 
+/-! ## The data memory -/
+
+namespace Computer
+
+/-- An ISA read from `data ram` returns `data ram a` directly because a second range test has no
+effect. `by_cases` splits on the range test, and `simp` simplifies both sides. -/
+theorem read_data (ram : BitVec 10 → Word) (a : DAddr) : read 1024 (data ram) a = data ram a := by
+  by_cases h : a.toNat < 1024 <;> simp [Isa.read, data, h]
+
+/-- Writing data memory with the range test of `Computer.cycle` matches an ISA write to the data
+words. `r` is the read address and has no effect on the write.
+
+The proof splits on the range test for address `a`:
+
+* `a` is 1024 or greater: the memory does not change, and `Isa.write` has no effect.
+* `a` is below 1024: both sides are functions, so `funext` compares them at each address `x`. When
+  `x` is below 1024, the 10-bit truncations of `x` and `a` match only when `x = a` (`hi`), which
+  `omega` proves from their `toNat` values. When `x` is 1024 or greater, `x` cannot equal `a`
+  (`hne`), and both sides return 0. If `x = a`, then `h` implies `x` is below 1024, while `hx`
+  says the opposite. -/
+theorem write_data (ram : BitVec 10 → Word) (r : BitVec 10) (a : DAddr) (v : Word) :
+    data (Port.tick ⟨r, if a.toNat < 1024 then some (a.setWidth 10, v) else none⟩ ram) =
+      write 1024 (data ram) a v := by
+  by_cases h : a.toNat < 1024
+  · funext x
+    by_cases hx : x.toNat < 1024
+    · have hi : x.setWidth 10 = a.setWidth 10 ↔ x = a := by
+        simp only [BitVec.toNat_eq, BitVec.toNat_setWidth]
+        omega
+      simp [Isa.write, Port.tick, data, h, hx, hi]
+    · have hne : x ≠ a := by intro e; rw [e] at hx; exact hx h
+      simp [Isa.write, data, h, hx, hne]
+  · simp [Isa.write, Port.tick, h]
+
 /-! ## Link 6 -/
 
-/-- Link 6: two clock edges execute one ISA instruction when the stack premise `StackOk 255`
-holds. The machine must start in a fetch cycle (`hp`), while `ir`, `c`, and `m` can hold any
-values. After the two edges, the machine returns to a fetch cycle. As a result, `hp` holds again
-for the next instruction.
+/-- Link 6: two clock edges of the computer execute one ISA instruction when the stack premise
+`StackOk 255` holds. The ISA program is the ROM (`program rom`), and the ISA has 1024 data words.
+The computer must start in a fetch cycle (`hp`), while `ir`, `c`, and `m` can hold any values.
+After the two edges, the computer returns to a fetch cycle. As a result, `hp` holds again for the
+next instruction.
 
 The proof has four steps:
 
@@ -212,8 +314,9 @@ The proof has four steps:
 2. `simp only` unfolds both clock edges and the ISA step. Because each case fixes the instruction,
    `simp only` reduces every `match` and `if` on the instruction. The premises become facts about
    the natural number `sp.toNat`. `hneeds` states `needs ≤ sp`, and `hdepth` bounds the new ISA
-   stack to at most 255 words. `simp only` also closes `nop` and `jmp` because they update only
-   `pc` and both sides match directly.
+   stack to at most 255 words. `read_data` and `write_data` simplify the data words after `lw`,
+   `swa`, and `sw`. `simp only` also closes `nop` and `jmp` because they update only `pc` and both
+   sides match directly.
 3. Each remaining case applies the stack lemma for its kind. A `grow` case uses `grow_eq`, and a
    `shrink` case uses `shrink_eq`. `omega` proves their preconditions from `hneeds` and `hdepth`.
    A `keep` case needs no lemma because it does not change `sp` or the stack memory.
@@ -222,41 +325,45 @@ The proof has four steps:
    every remaining case.
 
 `case'` selects goals by their tags and does not have to close them. -/
-theorem tick_tick (rom : PAddr → Word) (n : Nat) (s : Machine) (hp : s.regs.phase = false)
-    (hok : StackOk 255 rom n s.abs) :
-    (tick rom n (tick rom n s)).abs = step rom n s.abs ∧
-      (tick rom n (tick rom n s)).regs.phase = false := by
-  -- `t` and `a` bind the registers `t` and `n`, because `n` already names the number of data words.
+theorem tick_tick (rom : BitVec 11 → Word) (s : State) (hp : s.regs.phase = false)
+    (hok : StackOk 255 (program rom) 1024 s.abs) :
+    (tick cycle rom (tick cycle rom s)).abs = step (program rom) 1024 s.abs ∧
+      (tick cycle rom (tick cycle rom s)).regs.phase = false := by
+  -- `t` and `a` bind the registers `t` and `n`.
   obtain ⟨⟨pc, t, a, sp, phase⟩, ir, c, m, stk, ram⟩ := s
   cases hp
   obtain ⟨hneeds, hdepth⟩ := hok
-  -- Step 1. `hi` is the equation `decode (rom pc) = i` for the instruction `i` of the case. Step 2
-  -- uses it.
-  cases hi : decode (rom pc)
+  -- Step 1. `hi` is the equation `decode (rom (pc.setWidth 11)) = i` for the instruction `i` of
+  -- the case. Step 2 uses it.
+  cases hi : decode (rom (pc.setWidth 11))
   case' alu op => cases op
-  -- Step 2. The left side is two edges of the machine, and the right side is `Isa.step`. This step
-  -- simplifies both sides and turns `hneeds` and `hdepth` into facts about natural numbers. The
-  -- simp list is long because `simp only` uses only the lemmas in its list. The step needs seven
-  -- definitions, the equation `hi`, and seven small lemmas. If any of these names is missing, a
-  -- later step fails.
-  -- * `tick`, `cycle`, `Machine.abs`, `step`, and `pop` are the definitions for both sides.
+  -- Step 2. The left side is two edges of the computer, and the right side is `Isa.step`.
+  -- * `tick`, `cycle`, `Hw.cycle`, `State.abs`, `step`, `program`, and `pop` are the definitions
+  --   for both sides. `Option.bind` reduces the data memory write port.
+  -- * `Port.tick.eq_1` and `Port.tick.eq_2` are the equation lemmas of `Port.tick` for `some`
+  --   and `none` writes. Including `Port.tick` itself makes `simp only` also unfold the data
+  --   memory write into an `if` expression, so `write_data` no longer matches.
+  -- * `read_data` and `write_data` simplify the data words.
   -- * `hi` identifies the instruction, so each `match` on it selects one branch.
   -- * `Instr.needs` and `AluOp.unary` are the tables that the premise and the `alu` branch read.
   -- * `length_stack`, `List.length_cons`, and `List.length_tail` simplify the stack lengths in
   --   `hneeds` and `hdepth`.
   -- * `Bool.false_eq_true`, `ite_true`, and `ite_false` reduce each `if` on a known `Bool`.
   -- * `and_true` drops the `phase = false` conjunct from the goal after `simp only` proves it.
-  all_goals simp only [tick, cycle, Machine.abs, step, hi, pop, Instr.needs, AluOp.unary,
+  all_goals simp only [tick, cycle, Hw.cycle, State.abs, step, program, pop, Option.bind,
+    Port.tick.eq_1, Port.tick.eq_2, read_data, write_data, hi, Instr.needs, AluOp.unary,
     length_stack, List.length_cons, List.length_tail, Bool.false_eq_true, ite_true, ite_false,
     and_true] at hneeds hdepth ⊢
   -- Step 3. The cases `lw`, `not`, and `neg` are `keep` lines. They need no lemma.
   case' push | call | dup | dup2nd => rw [grow_eq (by omega)]
   case' drop | jz | swa | sw | ret | add | sub | and | or | eq | ltu => rw [shrink_eq (by omega)]
-  -- Step 4. `rw [hj]` fails here. After step 2, the `Decidable` instance for the `if` in `jz`
-  -- still holds the old stack form. `rw` cannot rewrite it, but `simp only` can.
+  -- Step 4. `rw [hj]` fails here because of the `Decidable` instance for the `if` in `jz`.
+  -- `simp only` rewrites it instead.
   all_goals
     obtain ⟨j, hj⟩ := Nat.exists_eq_add_of_le' hneeds
     simp only [hj]
     rfl
+
+end Computer
 
 end Hw
