@@ -4,5 +4,6 @@ import Hw.Bus
 import Hw.Adder
 import Hw.Select
 import Hw.Alu
+import Hw.Model
 import Hw.Verilog
 import Hw.Demo
