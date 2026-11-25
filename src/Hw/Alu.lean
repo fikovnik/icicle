@@ -9,8 +9,8 @@ The ALU implements the eight operations of `Isa.AluOp` on two `n`-bit buses. As 
 is the top word of the stack and `a` is the word below it.
 
 The 3-bit select bus `op` carries the operation code for `Isa.AluOp.ofCode`, which is bits 2 to 0
-of the instruction word. `Isa.decode` decodes the operation from those same three bits with
-`AluOp.ofCode (w.setWidth 3)`.
+of the instruction word. `Isa.decode` decodes the operation from those same three bits through
+`Isa.Instr.ofOp` and `AluOp.ofCode`.
 As a result, the CPU wires those instruction bits straight to `op` without any gates. Because the
 operation word for `ltu` is 8, its 3-bit code is 0.
 

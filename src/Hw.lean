@@ -5,5 +5,6 @@ import Hw.Adder
 import Hw.Select
 import Hw.Alu
 import Hw.Model
+import Hw.Cpu
 import Hw.Verilog
 import Hw.Demo
