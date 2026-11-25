@@ -6,5 +6,7 @@ import Hw.Select
 import Hw.Alu
 import Hw.Model
 import Hw.Cpu
+import Hw.Computer
+import Hw.Machine
 import Hw.Verilog
 import Hw.Demo
