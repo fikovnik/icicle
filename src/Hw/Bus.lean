@@ -21,7 +21,7 @@ about bit `i` of a bus of `Bool` wires. The proof of each law is an induction:
 The gates and the wiring use only the primitives. Their proofs use extensionality: two bit vectors
 are equal if all their bits are equal. Thus each proof is `ext i`, then `simp`. The tactic `ext i`
 gives one goal about bit `i`. Then `simp` proves it with the laws of the primitives and the core
-lemmas about `BitVec`. In two proofs, `cases` or `by_cases` on a condition comes before `simp`.
+lemmas about `BitVec`. In some proofs, `cases` or `by_cases` on a condition comes before `simp`.
 
 The zero test does not use the primitives. In `mapM` and `zipWithM`, each output wire depends on
 one bit. The zero test has one output wire, and it depends on all the bits: a chain of AND gates
