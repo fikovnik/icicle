@@ -23,7 +23,7 @@ Any such argument can cause the emitted Verilog to differ from the proved circui
 All correctness proofs target `eval`. The `simp` lemmas in this file reduce the `eval` of a `do`
 block to a `Bool` expression.
 
-This file is step 1 of `docs/plan.md`, and link 1 of the chain of proofs.
+This file is link 1 of the chain of proofs.
 -/
 
 namespace Hw

@@ -4,9 +4,8 @@ import Hw.Alu
 /-!
 # The CPU circuit
 
-This file builds a single-cycle combinational NAND-gate circuit for the CPU. It is step 9 of
-`docs/plan.md` and proves the CPU part of link 7 in the proof chain: `cpu` computes the cycle
-model `Hw.cycle` (`eval_cpu`).
+This file builds a single-cycle combinational NAND-gate circuit for the CPU. It proves the CPU
+part of link 7 in the proof chain: `cpu` computes the cycle model `Hw.cycle` (`eval_cpu`).
 
 The circuit has two parts:
 

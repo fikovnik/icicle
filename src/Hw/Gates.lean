@@ -11,7 +11,7 @@ the Lean functions `not`, `and`, `or`, and `xor`.
 Each gate has a `simp` lemma that expresses its `eval` as a `Bool` operator. Each proof works by
 truth table: `cases` on the inputs generates one goal per row, and `rfl` closes each row.
 
-This file is step 2 of `docs/plan.md`, and link 2 of the chain of proofs.
+This file is link 2 of the chain of proofs.
 -/
 
 namespace Hw

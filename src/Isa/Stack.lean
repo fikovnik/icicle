@@ -11,9 +11,8 @@ empty pop. Then:
 * `alu add` on `[5]` gives `[5]` in the ISA and `[0xBEF4]` in the hardware.
 * `sw` on `[9]` writes to address 0 in the ISA and to address `0xBEEF` in the hardware.
 
-For this reason, the hardware proofs (step 8 and later) need a premise: the instruction does
-not underflow the stack. The compiler proofs (step 15) must prove this premise for compiled
-code.
+For this reason, the hardware proofs need a premise: the instruction does not underflow the
+stack. The compiler proofs must prove this premise for compiled code.
 
 This file has three parts:
 
@@ -24,8 +23,7 @@ This file has three parts:
 This file defines no per-instruction lemmas. Because `step` is a function, Lean evaluates one
 instruction on a stack of known shape directly. The `example` at the end shows this.
 
-This file is step 7 of `docs/plan.md`: the stack premise. It supplies the premise for link 6 in
-the proof chain.
+This file supplies the premise for link 6 in the proof chain.
 -/
 
 namespace Isa

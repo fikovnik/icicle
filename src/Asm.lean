@@ -3,9 +3,9 @@ import Isa
 /-!
 # The assembler
 
-This file is step 11 of `docs/plan.md`. You can use it to write a ROM program in Lean and read it
-as a listing. A program is a Lean value, and Lean serves as the macro language. No parser exists:
-the assembly listing is for humans only.
+You can use this file to write a ROM program in Lean and read it as a listing. A program is a
+Lean value, and Lean serves as the macro language. No parser exists: the assembly listing is for
+humans only.
 
 * `Program`: the instructions, address names for the listing, and a proof that the program fits
   in ROM. It is the only interface to the ROM and the listing. The later compiler also emits a

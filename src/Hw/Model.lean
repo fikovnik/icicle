@@ -3,9 +3,8 @@ import Isa.Stack
 /-!
 # The cycle model of the computer: a table of words
 
-This file models the computer as functions on `BitVec`, without gates. It is step 8 of
-`docs/plan.md`, the cycle model. Step 10 gave the memories their real sizes. The file proves link
-6 of the proof chain: two clock edges execute one `Isa.step` when the stack premise of step 7
+This file models the computer as functions on `BitVec`, without gates: the cycle model. It proves
+link 6 of the proof chain: two clock edges execute one `Isa.step` when the stack premise `StackOk`
 holds.
 
 The file has four parts:

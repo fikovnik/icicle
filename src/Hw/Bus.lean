@@ -28,7 +28,7 @@ one bit. By contrast, the zero test produces one wire that depends on every bit.
 gates propagates the result across the bus, so `isZero` recurses on the bus and its proof uses
 induction.
 
-This file is step 3 of `docs/plan.md`, and link 3 of the chain of proofs.
+This file is link 3 of the chain of proofs.
 -/
 
 namespace Hw

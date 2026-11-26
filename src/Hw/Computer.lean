@@ -3,9 +3,9 @@ import Hw.Cpu
 /-!
 # The computer circuit
 
-This file builds a single-cycle combinational NAND-gate circuit for the computer from the CPU of
-step 9 and the memory-size logic. It is step 10 of `docs/plan.md`. It proves two links in the
-proof chain: the computer part of link 7 (`eval_computer`) and link 8 (`run_computer`).
+This file builds a single-cycle combinational NAND-gate circuit for the computer from `cpu` and
+the memory-size logic. It proves two links in the proof chain: the computer part of link 7
+(`eval_computer`) and link 8 (`run_computer`).
 
 The memory-size logic has three parts:
 

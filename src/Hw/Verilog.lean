@@ -16,8 +16,6 @@ The printer uses structural recursion on the circuit, like `Circuit.eval` and `C
 Each cell emits one `wire` line.
 
 This file has no proofs. It is part of the trusted base.
-
-This file is step 6 of `docs/plan.md`.
 -/
 
 namespace Hw

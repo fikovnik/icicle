@@ -5,7 +5,7 @@ import Hw.Verilog
 # The machine
 
 This file builds the computer as Verilog modules for the FPGA: the `computer` circuit, register
-flip-flops, and the three memories. It is part of step 10 of `docs/plan.md`.
+flip-flops, and the three memories.
 
 The file has three parts:
 

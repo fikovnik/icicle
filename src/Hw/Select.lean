@@ -24,7 +24,7 @@ build it before `select` with `let x ← ...`. Then each leaf returns `pure x`, 
 The multiplexer tree has `k` levels, with `2^j` bus multiplexers at level `j`, for `2^k - 1` bus
 multiplexers in total. Each `n`-bit bus multiplexer uses `3 * n + 1` NAND gates.
 
-This file is a part of step 5 of `docs/plan.md`, and of link 5 of the chain of proofs.
+This file is a part of link 5 of the chain of proofs.
 -/
 
 namespace Hw

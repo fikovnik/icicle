@@ -33,7 +33,7 @@ The proof of `eval_alu` has two stages. First, `simp` rewrites with the componen
 evaluates the control wires and leaf. Four operations also need `BitVec` lemmas: `ltu`, `sub`, and
 `neg` need one lemma each, and `eq` needs two.
 
-This file is step 5 of `docs/plan.md`, and link 5 of the chain of proofs.
+This file is link 5 of the chain of proofs.
 -/
 
 namespace Hw

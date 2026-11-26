@@ -15,7 +15,7 @@ carry-in for the higher bits. Because of this structure, the proof uses inductio
 The induction step uses two `BitVec` lemmas. Like the adder, these lemmas split a sum into bit 0
 and the higher bits.
 
-This file is step 4 of `docs/plan.md`, and link 4 of the chain of proofs.
+This file is link 4 of the chain of proofs.
 -/
 
 namespace Hw
