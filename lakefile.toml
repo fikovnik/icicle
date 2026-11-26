@@ -1,7 +1,7 @@
 name = "icicle"
 version = "0.1.0"
 srcDir = "src"
-defaultTargets = ["Isa", "Hw", "emit"]
+defaultTargets = ["Isa", "Hw", "Asm", "emit"]
 
 [leanOptions]
 autoImplicit = false
@@ -16,6 +16,10 @@ globs = ["Isa.*"]
 [[lean_lib]]
 name = "Hw"
 globs = ["Hw.*"]
+
+# `Asm` is the assembler, with its tests. Its root is `src/Asm.lean`.
+[[lean_lib]]
+name = "Asm"
 
 # The program `emit` writes the Verilog files to `build/`. Its root is `src/Emit.lean`.
 [[lean_exe]]
