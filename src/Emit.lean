@@ -7,8 +7,8 @@ import Asm
 This program writes the Verilog files to `build/`: the ALU, the demo, the computer, and the
 machine, with their test benches. It also writes the pin file of the demo, and the ROM words and
 the listing of the test program. The expected value of each test vector comes from `Circuit.eval`.
-The expected registers of the machine come from `Computer.tick Computer.fn`. `make emit` runs this
-program in the root folder.
+The expected registers and port registers of the machine come from `Computer.tick Computer.fn`,
+with the input stream `inputs`. `make emit` runs this program in the root folder.
 -/
 
 open Hw Asm
@@ -43,6 +43,17 @@ the instruction, top first. `assemble` places the jump to the main code at the a
 * The `nop` before the last `lw`. In the fetch cycle of an instruction, the write address of the
   data memory comes from the word of the previous instruction. After `push 976`, this address is
   also 976. After `nop`, it is 0. Thus a machine that reads the data memory at its write address
+  returns a wrong word.
+* The ports, from the address 21. The program writes a different word to each of the output words
+  `0x400`, `0x401`, and `0x402`, and it reads back each word. The write of `0x401` uses `sw`.
+* The input word `0x403`. The test bench drives a different word on the port `x` at each clock
+  edge. The input register samples the word at the second edge of each instruction. Thus `lw`
+  returns the word of the second edge of the previous instruction. The comment of a `lw` gives
+  this edge. The write of `0x403` at the address 36 has no effect, because the world writes after
+  it.
+* The address `0x404` is past the ports. A write has no effect, and a read returns 0.
+* The address `0xC00` has bit 11 set, thus it is not a port, and a read returns 0. Bits 1 and 0
+  of `0xC00` are 0, and the word `0x400` is not 0. Thus an address decoder that ignores bit 11
   returns a wrong word. -/
 def testProgram : Except String Program := assemble do
   -- 0: []  jmp 5, a jump over the routine
@@ -68,7 +79,35 @@ def testProgram : Except String Program := assemble do
     [.push 976,      -- 18: [976]
     .nop,            -- 19: [976]
     .lw,             -- 20: [4]
-    .jmp 0])         -- 21: [4]         the halt loop
+    .push 0x1234,    -- 21: [0x1234, 4]
+    .swa 0x400,      -- 22: [4]   the word 0x400 is 0x1234
+    .push 0x401,     -- 23: [0x401, 4]
+    .push 0x2345,    -- 24: [0x2345, 0x401, 4]
+    .sw,             -- 25: [0x401, 4]   the word 0x401 is 0x2345
+    .lw,             -- 26: [0x2345, 4]
+    .push 0x3456,    -- 27: [0x3456, 0x2345, 4]
+    .swa 0x402,      -- 28: [0x2345, 4]   the word 0x402 is 0x3456
+    .push 0x402,     -- 29: [0x402, 0x2345, 4]
+    .lw,             -- 30: [0x3456, 0x2345, 4]
+    .push 0x400,     -- 31: [0x400, 0x3456, 0x2345, 4]
+    .lw,             -- 32: [0x1234, 0x3456, 0x2345, 4]
+    .push 0x403,     -- 33: [0x403, 0x1234, 0x3456, 0x2345, 4]
+    .lw,             -- 34: [0x41BE, 0x1234, 0x3456, 0x2345, 4]   the input of the edge 65
+    .push 0x4567,    -- 35: [0x4567, 0x41BE, 0x1234, 0x3456, 0x2345, 4]
+    .swa 0x403,      -- 36: [0x41BE, 0x1234, 0x3456, 0x2345, 4]   the world writes after it
+    .push 0x403,     -- 37: [0x403, 0x41BE, 0x1234, 0x3456, 0x2345, 4]
+    .lw,             -- 38: [0x49B6, 0x41BE, 0x1234, 0x3456, 0x2345, 4]   the input of the edge 73
+    .push 0x5678,    -- 39: [0x5678, 0x49B6, 0x41BE, 0x1234, 0x3456, 0x2345, 4]
+    .swa 0x404,      -- 40: [0x49B6, 0x41BE, 0x1234, 0x3456, 0x2345, 4]   no write
+    .push 0x404,     -- 41: [0x404, 0x49B6, 0x41BE, 0x1234, 0x3456, 0x2345, 4]
+    .lw,             -- 42: [0, 0x49B6, 0x41BE, 0x1234, 0x3456, 0x2345, 4]
+    .push 0xC00,     -- 43: [0xC00, 0, 0x49B6, 0x41BE, 0x1234, 0x3456, 0x2345, 4]
+    .lw,             -- 44: [0, 0, 0x49B6, 0x41BE, 0x1234, 0x3456, 0x2345, 4]
+    .jmp 0])         -- 45: [0, 0, 0x49B6, 0x41BE, 0x1234, 0x3456, 0x2345, 4]   the halt loop
+
+/-- The input stream of the test bench of the machine: the word `x i` at the clock edge `i`. Its
+high byte is `i`, and its low byte is `255 - i`, for each `i` less than 256. -/
+def inputs (i : Nat) : BitVec 16 := .ofNat 16 (255 * (i + 1))
 
 /-- The program writes the files. BUT1 is pin 41, BUT2 is pin 42, LED1 is pin 40, and LED2 is
 pin 51. The test bench of the machine runs two clock edges for each instruction of the test
@@ -84,6 +123,6 @@ def main : IO Unit := do
   IO.FS.writeFile "build/computer.v" (verilog "computer" computerFlat)
   IO.FS.writeFile "build/machine.v" machine
   IO.FS.writeFile "build/machine_tb.v"
-    (machineBench p.rom "build/prog.hex" (2 * p.code.length + 4))
+    (machineBench p.rom inputs "build/prog.hex" (2 * p.code.length + 4))
   IO.FS.writeFile "build/prog.hex" (romHex p.rom)
   IO.FS.writeFile "build/prog.lst" p.listing
