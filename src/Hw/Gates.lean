@@ -11,7 +11,7 @@ Lava. Thus they do not clash with the Lean functions `not`, `and`, `or`, and `xo
 Each gate has a `simp` lemma that states its `eval` as a Bool operator. Each proof is a truth
 table: `cases` on each input gives one goal for each row, and `rfl` calculates the row.
 
-This file is step 2 of `docs/plan.md`, and link 2 of the chain of proofs.
+This file is link 2 of the chain of proofs.
 -/
 
 namespace Hw

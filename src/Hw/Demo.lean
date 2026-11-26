@@ -1,18 +1,17 @@
 import Hw.Alu
 
 /-!
-# The modules of step 6
+# The modules for the Verilog printer
 
-Step 6 writes two circuits as Verilog modules: the demo for the board and the 16-bit ALU. A module
-has one input bus and one output bus. This file defines the two circuits in this form, with a
-theorem for each circuit.
+The program `emit` writes two circuits as Verilog modules: the demo for the board and the 16-bit
+ALU. A module has one input bus and one output bus. This file defines the two circuits in this
+form, with a theorem for each circuit.
 
 `alu` has three input buses, thus `aluFlat` is the ALU with one input bus. The adapter from the
 port `i` to the three arguments of `alu` is part of the circuit `aluFlat`, not of the printer.
 Thus the theorem `eval_aluFlat` also covers the adapter. If an offset in the adapter is wrong, the
 proof of `eval_aluFlat` fails.
 
-This file is part of step 6 of `docs/plan.md`.
 -/
 
 namespace Hw

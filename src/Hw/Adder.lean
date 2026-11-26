@@ -15,7 +15,7 @@ adder for the higher bits. Thus the proof is an induction on the first bus. The 
 uses two lemmas about `BitVec`. They split a sum into bit 0 and the higher bits, the same way as
 the adder splits the buses.
 
-This file is step 4 of `docs/plan.md`, and link 4 of the chain of proofs.
+This file is link 4 of the chain of proofs.
 -/
 
 namespace Hw

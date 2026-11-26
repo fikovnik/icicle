@@ -32,7 +32,7 @@ law of `select` gives the leaf for the value of `op`. Then a case split on this 
 goals. In each goal, `simp` evaluates the control wires and the leaf. Four operations also need
 lemmas about `BitVec`: `ltu`, `sub`, and `neg` need one lemma each, and `eq` needs two lemmas.
 
-This file is step 5 of `docs/plan.md`, and link 5 of the chain of proofs.
+This file is link 5 of the chain of proofs.
 -/
 
 namespace Hw

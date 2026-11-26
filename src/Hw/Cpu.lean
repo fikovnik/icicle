@@ -4,9 +4,8 @@ import Hw.Alu
 /-!
 # The CPU circuit
 
-The CPU as a combinational circuit of NAND gates for one cycle. This file is step 9 of
-`docs/plan.md`. It proves the CPU part of link 7 of the chain of proofs: the circuit `cpu`
-computes the cycle model `Hw.cycle` (`eval_cpu`).
+The CPU as a combinational circuit of NAND gates for one cycle. This file proves the CPU part of
+link 7 of the chain of proofs: the circuit `cpu` computes the cycle model `Hw.cycle` (`eval_cpu`).
 
 The circuit has two parts:
 

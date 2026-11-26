@@ -4,9 +4,8 @@ import Hw.Verilog
 /-!
 # The machine
 
-The machine is the computer as Verilog modules for the FPGA: the circuit `computer`, the
-flip-flops of the registers, and the three memories. This file is part of step 10 of
-`docs/plan.md`.
+The machine is the computer as Verilog modules for the FPGA: the circuit `computer`, the flip-flops
+of the registers, and the three memories.
 
 The file has three parts:
 

@@ -16,7 +16,6 @@ The printer is a structural recursion on the circuit, the same as `Circuit.eval`
 
 This file has no proofs. It is part of the trusted base.
 
-This file is step 6 of `docs/plan.md`.
 -/
 
 namespace Hw

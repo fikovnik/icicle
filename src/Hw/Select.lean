@@ -24,7 +24,7 @@ entries is `pure x`, and `pure` has no cells.
 The tree has `k` levels, and level `j` has `2^j` bus multiplexers. Thus the selector has
 `2^k - 1` bus multiplexers. A bus multiplexer with `n` wires has `3 * n + 1` NAND gates.
 
-This file is a part of step 5 of `docs/plan.md`, and of link 5 of the chain of proofs.
+This file is a part of link 5 of the chain of proofs.
 -/
 
 namespace Hw

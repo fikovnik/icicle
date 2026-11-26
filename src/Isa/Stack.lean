@@ -12,9 +12,8 @@ hardware can diverge. In a model of the hardware, each pop of the empty stack gi
 * `sw` on the stack `[9]` writes at the address 0 in the ISA and at the address `0xBEEF` in the
   hardware.
 
-Thus the proofs about the hardware (step 8 and later) need a premise: the instruction does not
-underflow the stack. The proofs about the compiler (step 15) must prove this premise for compiled
-code.
+Thus the proofs about the hardware need a premise: the instruction does not underflow the stack.
+The proofs about the compiler must prove this premise for compiled code.
 
 The file has three parts:
 
@@ -25,8 +24,7 @@ The file has three parts:
 The file has no lemma for each instruction. `step` is a function, thus Lean evaluates one
 instruction on a stack of known shape. The `example` at the end shows this.
 
-This file is step 7 of `docs/plan.md`: the stack premise. It gives the premise of link 6 of the
-chain of proofs.
+This file gives the premise of link 6 of the chain of proofs.
 -/
 
 namespace Isa

@@ -28,7 +28,7 @@ one bit. The zero test has one output wire, and it depends on all the bits: a ch
 propagates the result from one bit to the next bit. Thus `isZero` recurses on the bus, and its
 proof is an induction.
 
-This file is step 3 of `docs/plan.md`, and link 3 of the chain of proofs.
+This file is link 3 of the chain of proofs.
 -/
 
 namespace Hw

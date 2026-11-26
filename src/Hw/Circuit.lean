@@ -24,7 +24,7 @@ proofs are about.
 The proofs are about `eval`. The `simp` lemmas in this file rewrite the `eval` of a `do` block to
 a Bool expression.
 
-This file is step 1 of `docs/plan.md`, and link 1 of the chain of proofs.
+This file is link 1 of the chain of proofs.
 -/
 
 namespace Hw

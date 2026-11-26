@@ -3,9 +3,9 @@ import Hw.Cpu
 /-!
 # The computer circuit
 
-The computer as a combinational circuit of NAND gates for one cycle: the CPU of step 9, and the
-logic for the sizes of the memories. This file is step 10 of `docs/plan.md`. It proves two links of
-the chain of proofs: the computer part of link 7 (`eval_computer`), and link 8 (`run_computer`).
+The computer as a combinational circuit of NAND gates for one cycle: the circuit `cpu`, and the
+logic for the sizes of the memories. This file proves two links of the chain of proofs: the
+computer part of link 7 (`eval_computer`), and link 8 (`run_computer`).
 
 The logic for the sizes has three parts:
 
