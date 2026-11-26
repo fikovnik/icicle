@@ -20,7 +20,7 @@ bus, proved by induction:
 
 All bus gates and wiring functions build on these primitives. Their proofs use extensionality: two
 bit vectors are equal when all their bits match. Each proof runs `ext i` to focus on bit `i`, then
-calls `simp` with the primitive laws and core `BitVec` lemmas. In two proofs, `cases` or `by_cases`
+calls `simp` with the primitive laws and core `BitVec` lemmas. In some proofs, `cases` or `by_cases`
 on a condition comes before `simp`.
 
 The zero test does not use the primitives. In `mapM` and `zipWithM`, each output wire depends on

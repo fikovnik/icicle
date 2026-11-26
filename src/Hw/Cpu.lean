@@ -218,8 +218,10 @@ The proof has two cases, one for each phase:
   and `hd` for the select wires, and `eval_select` for each candidate. The adder, ALU, and
   zero-test `eval` lemmas compute the candidate values.
 
-`split` on the goal does not produce these cases. It targets the `match` on `decode ir` in
-`cycle`, not the tests inside `decode`. As a result, the proof splits the equation `hd` instead.
+`split` on the goal does not produce these cases. The first `split` targets the write-port `if`
+in `OutB.toOut`. The second `split` targets the `match` on `decode ir` in `cycle`, not the tests
+inside `decode`. Those cases introduce each field as a fresh variable with no link to the bits of
+`ir`. As a result, the proof splits the equation `hd` instead.
 
 Two facts help `simp` close the cases:
 
