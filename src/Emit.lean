@@ -1,14 +1,20 @@
 import Hw
 import Asm
+import Demo
 
 /-!
 # Emit
 
-This program writes the Verilog files for the ALU, demo, computer, and machine, along with their
-test benches, to `build/`. It also writes the demo pin file plus the ROM words and listing for the
-test program. `Circuit.eval` computes the expected value for each test vector.
+This program writes the Verilog files for the ALU, demo, computer, machine, and board, along with
+their test benches, to `build/`. It also writes the demo pin file plus the ROM words and listing
+for the test program. `Circuit.eval` computes the expected value for each test vector.
 `Computer.tick Computer.fn` computes the expected machine registers and port registers using the
-input stream `inputs`. `make emit` runs this program in the root folder.
+input stream `inputs`.
+
+For the board, it writes the pin file, the ROM words and listing for `Demo.board`, and the ROM
+words for `Demo.sim`. The board test bench runs `Demo.sim` with `Demo.presses` and expects the
+bytes in `Demo.want`. The `#guard` in `Demo.lean` compares `Demo.want` against running `Demo.sim`
+on `Ports.step`. `make emit` runs this program in the root folder.
 -/
 
 open Hw Asm
@@ -108,9 +114,13 @@ def inputs (i : Nat) : BitVec 16 := .ofNat 16 (255 * (i + 1))
 
 /-- Entry point that writes the output files. BUT1 is pin 41, BUT2 is pin 42, LED1 is pin 40, and
 LED2 is pin 51. The machine test bench runs two clock edges per instruction of the test program,
-plus 4 extra edges in the halt loop. -/
+plus 4 extra edges in the halt loop. The board test bench runs all instructions in
+`Demo.presses`. -/
 def main : IO Unit := do
   let p ← IO.ofExcept testProgram
+  let b ← IO.ofExcept (Demo.program Demo.board)
+  let s ← IO.ofExcept (Demo.program Demo.sim)
+  let ps := Demo.presses.map fun (pin, _, n) => (pin, n)
   IO.FS.createDirAll "build"
   IO.FS.writeFile "build/alu.v" (verilog "alu" aluFlat)
   IO.FS.writeFile "build/alu_tb.v" (testbench "alu" aluFlat aluVectors)
@@ -123,3 +133,9 @@ def main : IO Unit := do
     (machineBench p.rom inputs "build/prog.hex" (2 * p.code.length + 4))
   IO.FS.writeFile "build/prog.hex" (romHex p.rom)
   IO.FS.writeFile "build/prog.lst" p.listing
+  IO.FS.writeFile "build/board.v" Board.top
+  IO.FS.writeFile "build/board.pcf" Board.pcf
+  IO.FS.writeFile "build/board.hex" (romHex b.rom)
+  IO.FS.writeFile "build/board.lst" b.listing
+  IO.FS.writeFile "build/board_sim.hex" (romHex s.rom)
+  IO.FS.writeFile "build/board_tb.v" (Board.bench "build/board_sim.hex" Demo.want ps)

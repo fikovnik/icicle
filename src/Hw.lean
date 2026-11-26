@@ -10,3 +10,4 @@ import Hw.Computer
 import Hw.Machine
 import Hw.Verilog
 import Hw.Demo
+import Hw.Board

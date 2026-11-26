@@ -21,7 +21,6 @@ def sckAddr : DAddr := 0x402
 def inAddr : DAddr := 0x403
 def dataWords : Nat := 1028
 
-/-- The values of the output pins. -/
 structure Pins where
   sck : Bool
   mosi : Bool
@@ -42,7 +41,7 @@ def run (rom : PAddr → Word) (x : Nat → Word) (s : State) : Nat → State
   | 0 => s
   | k + 1 => run rom (fun i => x (i + 1)) (step rom (x 0) s) k
 
-/-- The output pins of a state. -/
+/-- The output pins of a state: the only bits of the output words that the world reads. -/
 def pins (s : State) : Pins :=
   ⟨(s.ram sckAddr)[0], (s.ram mosiAddr)[7], (s.ram ctlAddr)[0], (s.ram ctlAddr)[1],
     (s.ram ctlAddr)[2], (s.ram ctlAddr)[3]⟩
