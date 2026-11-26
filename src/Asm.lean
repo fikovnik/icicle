@@ -13,10 +13,11 @@ humans only.
 * `Program.rom`: the ROM image. `Program.decode_rom` is the only theorem in this file: the
   computer decodes the program instructions and decodes `nop` after them.
 * `Program.run`: run the program with `Isa.run` from the initial state. The tests use it.
-* `pushConst` and `push`: instructions that push a 16-bit constant.
+* `pushConst` and `push`: instructions that push a 16-bit constant. `load` and `store`: read a
+  data word, or write a constant to a data word.
 * `Program.listing`: the text of the program.
-* `whileNonzero`, `ifNonzero`, `Routines`, `routine`, and `assemble`: structured control flow for
-  hand-written programs, without labels.
+* `whileNonzero`, `ifNonzero`, `times`, `Routines`, `routine`, and `assemble`: structured control
+  flow for hand-written programs, without labels.
 
 The assembler is not part of the proof chain. The tests at the end of the file exercise the
 control-flow combinators, `assemble`, and the listing.
@@ -42,7 +43,8 @@ def Program.ofCode (code : List Instr) (names : List (String × Nat) := []) :
   else .error s!"the program has {code.length} instructions, more than the {romSize} words of \
     the ROM"
 
-/-- The ROM image: encoded instructions starting at address 0, with 0 words after them. -/
+/-- The ROM image: encoded instructions starting at address 0, with 0 words after them. Because
+each read re-encodes the whole program, a long run first precomputes the words into an array. -/
 def Program.rom (p : Program) (a : BitVec 11) : Word := (p.code.map encode).getD a.toNat 0
 
 /-- A `Program.rom` address has 11 bits, so the ROM holds `2 ^ 11` words. If `romSize` differs,
@@ -76,6 +78,15 @@ def pushConst (k : Word) : List Instr :=
 `.push k` has no range guard: its field has 15 bits, and `.push 40000` silently wraps to
 `push 0x1c40`. -/
 def push (k : Nat) (h : k < 65536 := by decide) : List Instr := pushConst (.ofNatLT k h)
+
+/-- Push the data word at address `a`. The ISA has an immediate-address store (`swa`), but no
+matching load. As a result, `load` pushes the address for `lw`: 2 instructions, or 3 if `a` is
+32768 or more. -/
+def load (a : DAddr) : List Instr := pushConst a ++ [.lw]
+
+/-- Write the constant `v` to data word `a`: 2 instructions, or 3 if `v` is 32768 or more. The
+stack does not change. `a` has 12 bits because `swa` uses a 12-bit address field. -/
+def store (a : BitVec 12) (v : Word) : List Instr := pushConst v ++ [.swa a]
 
 /-- The mnemonic of an ALU operation. -/
 def aluName : AluOp → String
@@ -119,8 +130,9 @@ An offset or address of 4096 or more wraps around modulo 4096. In that case, the
 larger than the ROM, and `Program.ofCode` returns an error.
 -/
 
-/-- A while loop: while the top word is not 0, run `body`. Stack effect: `x → 0`. `body` must
-change the top word and preserve the words below it. `dup` and `jz` test a copy of the top word. -/
+/-- A while loop that runs `body` while the top word is not 0. Stack effect: `x → 0`. `body` must
+update the top word and preserve the words below it. Because `jz` pops the word that it tests,
+`dup` keeps `x` for `body`, and the final 0 stays on the stack. -/
 def whileNonzero (body : List Instr) : List Instr :=
   let o := BitVec.ofNat 12 (body.length + 2)
   [.dup, .jz o] ++ body ++ [.jmp (-o)]
@@ -129,6 +141,14 @@ def whileNonzero (body : List Instr) : List Instr :=
 `body` if `x` is not 0. -/
 def ifNonzero (body : List Instr) : List Instr :=
   .jz (.ofNat 12 (body.length + 1)) :: body
+
+/-- A counted loop that runs `body` `n` times, where `count` pushes `n` (0 to 65535). The stack
+is unchanged when the loop finishes. While `body` runs, the counter sits on top of the stack, so
+`body` must preserve the stack. Below the counter, `body` can read only one word with `dup2nd`,
+unless it saves the counter in a data word. The loop adds 5 instructions per iteration and 3 at
+the end. -/
+def times (count body : List Instr) : List Instr :=
+  count ++ whileNonzero (body ++ [.push 1, .alu .sub]) ++ [.drop]
 
 /-- State monad for laying out routines. Its state holds the routine code starting at address 1,
 along with each routine name and address. Address 0 holds the jump to the main code. -/
@@ -151,8 +171,8 @@ def assemble (m : Routines PAddr) : Except String Program :=
 
 Three test programs that each test their final state. The rule for constants: use `.push k` in an
 instruction list for a literal below 32768. Use the block `push k` for any other constant, and
-Lean proves its range at the call site. A program without `call` needs no routines, so
-`Program.ofCode` takes its instructions directly.
+Lean proves its range at the call site. `load` and `store` take a word, so they need no rule. A
+program without `call` needs no routines, so `Program.ofCode` takes its instructions directly.
 -/
 
 namespace Test
@@ -201,14 +221,13 @@ main:
 
 /-- Count from `n` down to 0 without changing the stack. `delay` passes `h` to `push`, so Lean
 proves `n < 65536` at each call to `delay`. -/
-def delay (n : Nat) (h : n < 65536 := by decide) : List Instr :=
-  push n h ++ whileNonzero [.push 1, .alu .sub] ++ [.drop]
+def delay (n : Nat) (h : n < 65536 := by decide) : List Instr := times (push n h) []
 
 /-- Program 3. Write 1 to data word 31, wait, write 0 to it, and wait again. If data word 30 is
 not 0, write 7 to data word 32. Then halt. -/
 def blink : Except String Program :=
-  Program.ofCode ([.push 1, .swa 31] ++ delay 3 ++ [.push 0, .swa 31] ++ delay 2 ++
-    [.push 30, .lw] ++ ifNonzero [.push 7, .swa 32] ++ [.jmp 0])
+  Program.ofCode (store 31 1 ++ delay 3 ++ store 31 0 ++ delay 2 ++ load 30 ++
+    ifNonzero (store 32 7) ++ [.jmp 0])
 
 -- Data word 30 is 0, so the program halts at 0x17 and data word 32 keeps its initial value 9.
 -- An initial value of 0 masks a wrong jump to `swa 32`, because popping an empty stack gives 0.
