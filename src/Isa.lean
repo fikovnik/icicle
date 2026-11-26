@@ -12,17 +12,18 @@ inductive AluOp where
   | add
   /-- Pop `b`, pop `a`, push `a - b`. The difference wraps modulo 65536. -/
   | sub
-  /-- Pop `b`, pop `a`, push the bitwise AND `a &&& b`. On the `bool` values 0 and 1, this is logical AND. -/
+  /-- Pop `b`, pop `a`, push the bitwise AND `a &&& b`. On 0 and 1, this is logical AND. -/
   | and
-  /-- Pop `b`, pop `a`, push the bitwise OR `a ||| b`. On the `bool` values 0 and 1, this is logical OR. -/
+  /-- Pop `b`, pop `a`, push the bitwise OR `a ||| b`. On 0 and 1, this is logical OR. -/
   | or
-  /-- Pop `b`, push the bitwise complement `~~~b`. This is not `bool` negation: `~~~1 = 0xFFFE`. -/
+  /-- Pop `b`, push the bitwise complement `~~~b`. This is not logical negation:
+  `~~~1 = 0xFFFE`. -/
   | not
   /-- Pop `b`, push the two's complement `-b`, which is `0 - b`. -/
   | neg
-  /-- Pop `b`, pop `a`, push 1 if `a = b`, else 0. The result is a `bool` value. -/
+  /-- Pop `b`, pop `a`, push 1 if `a = b`, else 0. -/
   | eq
-  /-- Pop `b`, pop `a`, push 1 if `a < b` as unsigned numbers, else 0. The result is a `bool` value. -/
+  /-- Pop `b`, pop `a`, push 1 if `a < b` as unsigned numbers, else 0. -/
   | ltu
 deriving Repr, DecidableEq
 
@@ -58,38 +59,35 @@ inductive Instr where
   | push (k : BitVec 15)
   /-- `pc := pc + o`, modulo 4096. The offset is relative to the jump, so `jmp 0` is the halt loop. -/
   | jmp (o : BitVec 12)
-  /-- Pop `v`. If `v = 0`, then `pc := pc + o`, else `pc := pc + 1`. The compiled `ite` uses it. -/
+  /-- Pop `v`. If `v = 0`, then `pc := pc + o`, else `pc := pc + 1`. -/
   | jz (o : BitVec 12)
   /-- Push `pc + 1` as a 16-bit word, then `pc := a`. The callee returns with `ret`. -/
   | call (a : PAddr)
   /-- Store a word at address `p`: pop the value `v`, then `ram[p] := v`. `swa` zero-extends `p`
-  to 16 bits, so it writes only to addresses 0 to 4095. A variable write compiles to
-  `<code of e>; swa slot`. Writes at or above the number of data words have no effect. -/
+  to 16 bits, so it writes only to addresses 0 to 4095.
+  Writes at or above the number of data words have no effect. -/
   | swa (p : BitVec 12)
   /-- No effect. The all-zero word is `nop`, so empty ROM executes as `nop`. -/
   | nop
   /-- The operation `op`: pop `b`, pop `a` if `op.unary` is false, then push `op.eval a b`. -/
   | alu (op : AluOp)
-  /-- Pop one word. Compiled `seq e₁ e₂` uses it to discard the value of `e₁`. -/
+  /-- Pop one word. -/
   | drop
   /-- Pop `b`, push `b`, push `b`: a copy of the top word. -/
   | dup
   /-- Pop `b`, pop `a`, push `a`, push `b`, push `a`: a copy of the second word.
-  A `fold` loop header uses it to read the bound. Forth calls it `over`. -/
+  Forth calls it `over`. -/
   | dup2nd
   /-- Load a word: pop the address `p`, push `ram[p]`. All 16 bits of `p` form the address.
-  An address at or above the number of data words reads as 0. A variable read compiles to
-  `push slot; lw`. -/
+  An address at or above the number of data words reads as 0. -/
   | lw
   /-- Store a word at an address from the stack: pop the value `v`, then `ram[p] := v`. The
   address `p` sits below `v` and stays on the stack. As a result, `sw` pops only one word, and
-  a compiled store drops the address afterward: `<code of the address>; <code of e>; sw; drop`.
-  For `aset`, this matches the M3 evaluation order: the index before the value. Writes at or
-  above the number of data words have no effect. -/
+  a program drops the address afterward with `drop`. Writes at or above the number of data
+  words have no effect. -/
   | sw
   /-- Pop the result `v`, pop the return address `r`, push `v`, then `pc := r[11:0]`.
-  The result stays on top. A compiled function is its body followed by `ret`: `call` pushed `r`,
-  and the body pushed `v`. -/
+  The result stays on top: `call` pushed `r`, and the called code pushed `v` above it. -/
   | ret
 deriving Repr, DecidableEq
 
