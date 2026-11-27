@@ -1,7 +1,7 @@
 name = "icicle"
 version = "0.1.0"
 srcDir = "src"
-defaultTargets = ["Isa", "Hw", "Asm", "Demo", "Lang", "Compile", "emit"]
+defaultTargets = ["Isa", "Hw", "Asm", "Demo", "Lang", "Compile", "Snake", "emit"]
 
 [leanOptions]
 autoImplicit = false
@@ -34,6 +34,11 @@ globs = ["Lang.*"]
 [[lean_lib]]
 name = "Compile"
 globs = ["Compile.*"]
+
+# `Snake.*` matches the game: the root `Snake` and its tests `Snake.Test`.
+[[lean_lib]]
+name = "Snake"
+globs = ["Snake.*"]
 
 # The program `emit` writes the Verilog files to `build/`. Its root is `src/Emit.lean`.
 [[lean_exe]]
