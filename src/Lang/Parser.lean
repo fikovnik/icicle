@@ -579,7 +579,7 @@ open Parser in
 /-- Parses `src` into a core `Program`, or returns the first error with its line number. The parser
 reads the library `lib` first. Tokens keep their original line numbers, so an error in `src`
 reports its line number in `src`. Library tokens have no EOF token. -/
-def parse (src : String) (lib : String := library 320 240) : Except String Program := do
+def parse (src : String) (lib : String := library 320 240 boardTurns) : Except String Program := do
   let toks := (← lex lib).dropLast ++ (← lex src)
   match program.run { toks, scope := ports.map (fun x => (x, (.var x, ""))),
                       vars := ports.map (⟨·, .u16, 1⟩) } with
@@ -636,7 +636,7 @@ def typeError (P : Program) : String :=
   | none => "type error"
 
 /-- Runs `parse` and then the proven type checker `Program.check`. -/
-def load (src : String) (lib : String := library 320 240) : Except String Program := do
+def load (src : String) (lib : String := library 320 240 boardTurns) : Except String Program := do
   let P ← parse src lib
   if P.check then return P else throw (typeError P)
 

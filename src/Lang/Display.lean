@@ -75,24 +75,31 @@ helper `Program → Store → Store` compiles to a four-argument function and re
 every read. -/
 def ofTable (t : List ((Name × Nat) × Val)) : Store := fun x i => (t.lookup (x, i)).getD .unit
 
-/-- Run `P` from `c` until the work list is empty and return the final display. After each step
-with input word `inp`, the display samples the pins. The result is `none` on a trap, a type
-error, or if the run exceeds `fuel` steps. -/
-def watch (P : Program) (inp : Word) : Nat → Config → Display → Option Display
+/-- Run `P` from `c` until the work list is empty and record the display after each step. The
+trace is newest first, prepended to `ds`. After each step with input word `inp`, the display
+samples the pins. The function returns `none` on a trap, a type error, or if the run exceeds
+`fuel` steps. -/
+def watch (P : Program) (inp : Word) : Nat → Config → List Display → Option (List Display)
   | 0, _, _ => none
-  | _, ([], _), d => some d
-  | n + 1, c, d => match step P inp c with
+  | _, ([], _), ds => some ds
+  | n + 1, c, ds => match step P inp c with
     | .ok (k, σ) =>
       let σ := ofTable (table P σ)
-      watch P inp n (k, σ) (d.see (pins σ))
+      watch P inp n (k, σ) ((ds.headD {}).see (pins σ) :: ds)
     | _ => none
 
-/-- Return the final display for `src` using the 8 x 4 test library and input word `inp`, or
-`none` if `load` fails. -/
-def draw (src : String) (inp : Word) : Option Display :=
-  match load src (library 8 4) with
-  | .ok P => watch P inp 100000 P.init {}
+/-- Test library for an 8 x 4 screen with 2 inner-loop iterations per millisecond in `wait`. -/
+def lib : String := library 8 4 2
+
+/-- Return the display trace of `src` with `lib` and input word `inp`: the initial display and
+one display after each step, newest first. The result is `none` if `load` fails. -/
+def displays (src : String) (inp : Word) : Option (List Display) :=
+  match load src lib with
+  | .ok P => watch P inp 100000 P.init [{}]
   | .error _ => none
+
+/-- Return the final display of `src`. -/
+def draw (src : String) (inp : Word) : Option Display := (displays src inp).bind List.head?
 
 /-- Render pixels 0 to `w - 1` across rows 0 to `h - 1`: `.` for 0, `#` for 1, `o` for 2. -/
 def picture (w h : Nat) (d : Display) : String :=
@@ -117,5 +124,29 @@ def picture (w h : Nat) (d : Display) : String :=
 #guard (draw "fun main() : unit =
   set_color(key_press())
   draw_rect(0, 0, 0, 0)" 0x24).map (·.px 0 0) == some 0x24
+
+/-- Return the active command and its data bytes at each change, in run order with step numbers.
+The model tracks only the active command and its data bytes. As a result, each received byte adds
+a new entry unless it repeats the prior command. The first entry is the initial display at
+step 0. `ds` lists the newest display first. -/
+def commands (ds : List Display) : List (Nat × Nat × List Nat) :=
+  (ds.reverse.zipIdx.foldl (fun l (d, i) =>
+    if l.head?.map (·.2) == some (d.cmd, d.args) then l else (i, d.cmd, d.args) :: l) []).reverse
+
+/-- The step count of `src`. -/
+def steps (src : String) : Option Nat := (displays src 0).map (·.length - 1)
+
+-- `init` sends the initialization sequence in the right order. The NOP command 0x00 after it
+-- marks the end of its last delay. After reset and after "sleep out", the gap before the next
+-- byte takes more steps than `wait(150)`. After "display on", the gap takes more steps than
+-- `wait(50)`.
+#guard match (displays "fun main() : unit =\n  init()\n  cmd(0)" 0).map commands,
+    steps "fun main() : unit = wait(150)", steps "fun main() : unit = wait(50)" with
+  | some cs, some w150, some w50 =>
+    let t (i : Nat) := (cs.getD i (0, 0, [])).1
+    cs.map (·.2) == [(0, []), (0x01, []), (0x11, []), (0x36, []), (0x36, [0x28]), (0x3A, []),
+      (0x3A, [0x55]), (0x29, []), (0, [])] &&
+    t 2 - t 1 > w150 && t 3 - t 2 > w150 && t 8 - t 7 > w50
+  | _, _, _ => false
 
 end Lang.LibraryTest

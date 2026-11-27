@@ -456,9 +456,9 @@ def w (k : Nat) : Expr := .lit (.u16 (BitVec.ofNat 16 k))
 /-- info: "line 1: the function '*' is already declared" -/
 #guard_msgs in #eval err "fun *(a: u16, b: u16) : u16 = a\nfun main() : unit = sck = 1"
 
--- `send` is a library function. The line number refers to the program source text.
-/-- info: "line 2: the function 'send' is already declared" -/
-#guard_msgs in #eval err "var x : u16\nfun send(w: u16) : unit = x = w\nfun main() : unit = sck = 1"
+-- `send8` is a library function. The line number refers to the program source text.
+/-- info: "line 2: the function 'send8' is already declared" -/
+#guard_msgs in #eval err "var x : u16\nfun send8(w: u16) : unit = x = w\nfun main() : unit = sck = 1"
 
 /-- info: "line 2: the last line of the function must give its result" -/
 #guard_msgs in #eval err "fun f() : u16 =\n  sck = 1\nfun main() : unit = sck = 1"
