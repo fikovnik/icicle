@@ -414,7 +414,7 @@ theorem tick_tick (rom : BitVec 11 → Word) (x₁ x₂ : Word) (s : State)
     program, pop, Option.bind, Port.tick.eq_1, Port.tick.eq_2, read_data, write_data, data_world,
     hi, Instr.needs, AluOp.unary, length_stack, List.length_cons, List.length_tail,
     Bool.false_eq_true, false_and, true_and, ite_true, ite_false, and_true] at hneeds hdepth ⊢
-  -- Step 3. The cases `lw`, `not`, and `neg` are `keep` lines. They need no lemma.
+  -- Step 3. The cases `lw`, `not`, and `shr` are `keep` lines. They need no lemma.
   case' push | call | dup | dup2nd => rw [grow_eq (by omega)]
   case' drop | jz | swa | sw | ret | add | sub | and | or | eq | ltu => rw [shrink_eq (by omega)]
   -- Step 4. `rw [hj]` fails here, because of the `Decidable` instance of the `if` of `jz`.

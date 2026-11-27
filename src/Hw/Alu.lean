@@ -15,22 +15,24 @@ word. `Isa.decode` decodes the operation from the same three bits of the word, t
 
 | code      | 0     | 1     | 2     | 3     | 4    | 5     | 6     | 7    |
 | --------- | ----- | ----- | ----- | ----- | ---- | ----- | ----- | ---- |
-| operation | `ltu` | `add` | `sub` | `and` | `or` | `not` | `neg` | `eq` |
+| operation | `ltu` | `add` | `sub` | `and` | `or` | `not` | `shr` | `eq` |
 
-Five operations share one adder. It calculates `x + y + sub`:
+Four operations share one adder. It calculates `a + y + sub`:
 
 * `add` calculates `a + b + 0`.
 * `sub`, `eq`, and `ltu` calculate `a + ~~~b + 1`, which is `a - b`. `eq` is the zero test of the
   difference. `ltu` is the inverted carry out.
-* `neg` calculates `0 + ~~~b + 1`, which is `-b`.
+
+`shr` has no gate. `Bus.shr` connects the wires 1 to `n - 1` of `b` to the result bits 0 to
+`n - 2`, and a constant 0 wire to the top bit.
 
 The result is `select` over the table of the result buses. The adder is before the `select`, thus
 the ALU has only one adder.
 
 The proof of `eval_alu` has two parts. First, `simp` rewrites with the laws of the components. The
 law of `select` gives the leaf for the value of `op`. Then a case split on this value gives eight
-goals. In each goal, `simp` evaluates the control wires and the leaf. Four operations also need
-lemmas about `BitVec`: `ltu`, `sub`, and `neg` need one lemma each, and `eq` needs two lemmas.
+goals. In each goal, `simp` evaluates the control wire and the leaf. Three operations also need
+lemmas about `BitVec`: `ltu` and `sub` need one lemma each, and `eq` needs two lemmas.
 
 This file is link 5 of the chain of proofs.
 -/
@@ -63,38 +65,53 @@ theorem carry_eq_false_iff_lt (a b : BitVec n) :
     BitVec.carry n a (~~~b) true = false ↔ a < b := by
   rw [← Bool.not_eq_true', ← BitVec.ult_eq_not_carry, BitVec.ult_iff_lt]
 
+/-! ## The right shift -/
+
+/-- The wires 1 to `n - 1` of `b` as the wires 0 to `n - 2`, and the wire `zero` as wire `n - 1`.
+It only connects wires, the same as the wiring functions of `Hw/Bus.lean`. A wiring function such
+as `Bus.drop 1` needs the width in the form `k + 1`, but the ALU is generic in the width `n`. The
+test `i.1 + 1 < n` inspects the bit index, not a wire. Thus `Bus.shr` respects parametricity. -/
+def Bus.shr (zero : V) (b : Bus V n) : Bus V n :=
+  Bus.ofFn n fun i => if h : i.1 + 1 < n then b[i.1 + 1] else zero
+
+/-- `Bus.shr false b` gives `b >>> 1`. The proof compares bit `i`, and `by_cases` gives one goal
+for `i + 1 < n` and one goal for `i + 1 ≥ n`. Core states bit `i` of `x >>> 1` as bit `1 + i` of
+`x`, thus `Nat.add_comm 1 i` rewrites it to bit `i + 1`. If `i + 1 ≥ n`, `hi` and
+`BitVec.getLsbD_eq_decide_getElem` show that bit `i` of the right side is 0. -/
+@[simp] theorem Bus.toBitVec_shr (b : Bus Bool n) :
+    (Bus.shr false b).toBitVec = b.toBitVec >>> 1 := by
+  ext i h; by_cases hi : i + 1 < n <;>
+    simp [Bus.shr, hi, Nat.add_comm 1 i, BitVec.getLsbD_eq_decide_getElem]
+
 /-! ## The ALU -/
 
-/-- The ALU. Two control wires come from the wires of `op`. `sub` is 1 if the adder subtracts.
-`useA` selects the operand `x`: `a` if `useA` is 1, else 0. The formulas are
-`sub = !(op[0] && !op[1])` and `useA = !(op[2] && !op[0])`. Each formula has two NAND gates.
+/-- The ALU. The control wire `sub` comes from the wires of `op`. It is 1 if the adder subtracts.
+The formula is `sub = !(op[0] && !op[1])`, with two NAND gates.
 
 | code      | 0     | 1     | 2     | 3     | 4    | 5     | 6     | 7    |
 | --------- | ----- | ----- | ----- | ----- | ---- | ----- | ----- | ---- |
-| operation | `ltu` | `add` | `sub` | `and` | `or` | `not` | `neg` | `eq` |
-| `sub`     | 1     | 0     | 1     | (1)   | (1)  | (0)   | 1     | 1    |
-| `useA`    | 1     | 1     | 1     | (1)   | (0)  | (1)   | 0     | 1    |
+| operation | `ltu` | `add` | `sub` | `and` | `or` | `not` | `shr` | `eq` |
+| `sub`     | 1     | 0     | 1     | (1)   | (1)  | (0)   | (1)   | 1    |
 
-A value in parentheses has no effect, because `and`, `or`, and `not` do not use the adder. Of the
-operations that use the adder, only `add` needs `sub = 0`, and only `neg` needs `useA = 0`. Thus
-each formula can also be 0 for one operation that does not use the adder.
+A value in parentheses has no effect, because `and`, `or`, `not`, and `shr` do not use the adder.
+Of the operations that use the adder, only `add` needs `sub = 0`. Thus the formula can also be 0
+for one operation that does not use the adder.
 
-The two flags use one constant 0 wire, `zero`, for their high bits. `Bus.ofBit` only connects
-wires. -/
+The two flags and `shr` use one constant 0 wire, `zero`, for their high bits. `Bus.ofBit` and
+`Bus.shr` only connect wires. -/
 def alu (op : Bus V 3) (a b : Bus V n) : Circuit V (Bus V n) := do
   let sub ← nand op[0] (← inv op[1])
-  let useA ← nand op[2] (← inv op[0])
   let zero ← const false
   let nb ← Bus.inv b
-  let x ← Bus.mux2 useA a (← Bus.const 0)
   let y ← Bus.mux2 sub nb b
-  let (c, s) ← adder x y sub
+  let (c, s) ← adder a y sub
   select op fun
     | 0 => return Bus.ofBit zero (← inv c)
-    | 1 | 2 | 6 => pure s
+    | 1 | 2 => pure s
     | 3 => Bus.and2 a b
     | 4 => Bus.or2 a b
     | 5 => pure nb
+    | 6 => pure (Bus.shr zero b)
     | 7 => return Bus.ofBit zero (← Bus.isZero s)
 
 /-- The ALU computes the operation that `AluOp.ofCode` gives for the value of `op`. `AluOp.eval`
@@ -102,14 +119,14 @@ is the function that `Isa.step` uses for the instruction `alu`. The theorem hold
 `n`.
 
 The first `simp` rewrites with `eval_select` and the laws of the gates. The result is a `match` on
-the value `op.toBitVec`, with one case for each leaf. In the leaves, the control wires are Bool
-expressions over the bits of this value. `generalize` abstracts this value as `o`, and `match`
+the value `op.toBitVec`, with one case for each leaf. In the leaves, the control wire is a Bool
+expression over the bits of this value. `generalize` abstracts this value as `o`, and `match`
 gives one goal for each of the eight values.
 
-In each goal, `simp` evaluates the bits of `o`, the control wires, and the leaf. It also unfolds
-`AluOp.ofCode` and `AluOp.eval`. Four goals also need lemmas about `BitVec`: one lemma each for
-`ltu`, `sub`, and `neg`, and two lemmas for `eq`. The comment above each goal gives the operation
-and its lemmas. -/
+In each goal, `simp` evaluates the bits of `o`, the control wire, and the leaf. It also unfolds
+`AluOp.ofCode` and `AluOp.eval`. Three goals also need lemmas about `BitVec`: one lemma each for
+`ltu` and `sub`, and two lemmas for `eq`. The comment above each goal gives the operation and its
+lemmas. -/
 @[simp] theorem eval_alu (op : Bus Bool 3) (a b : Bus Bool n) :
     (alu op a b).eval.toBitVec = (AluOp.ofCode op.toBitVec).eval a.toBitVec b.toBitVec := by
   simp [alu]
@@ -127,26 +144,27 @@ and its lemmas. -/
   | 4 => simp [AluOp.ofCode, AluOp.eval]
   -- 5 `not`
   | 5 => simp [AluOp.ofCode, AluOp.eval]
-  -- 6 `neg`: `~~~b + 1` is `-b`, by the core lemma `BitVec.neg_eq_not_add` from right to left.
-  | 6 => simp [AluOp.ofCode, AluOp.eval, ← BitVec.neg_eq_not_add]
+  -- 6 `shr`: the law `Bus.toBitVec_shr` gives `b >>> 1`.
+  | 6 => simp [AluOp.ofCode, AluOp.eval]
   -- 7 `eq`: `a + ~~~b + 1` is `a - b`, and `a - b = 0` if and only if `a = 0 + b`.
   | 7 => simp [AluOp.ofCode, AluOp.eval, add_not_add_one, BitVec.sub_eq_iff_eq_add]
 
 /-! ## Examples -/
 
-/-- The control wires have 4 NAND gates, the operands of the adder 16 + 49 + 49, the adder 192,
-the flags 1 + 48, `and` and `or` 32 + 48, and the selector 343. Lean calculates the number. -/
+/-- The control wire has 2 NAND gates, the operand `y` of the adder 16 + 49, the adder 192, the
+flags 1 + 48, `and` and `or` 32 + 48, and the selector 343. `shr` has no gate. Lean calculates the
+number. -/
 example : (alu (Bus.ofFn 3 fun _ => ()) (Bus.ofFn 16 fun _ => ())
-    (Bus.ofFn 16 fun _ => ())).gateCount = 782 := by
+    (Bus.ofFn 16 fun _ => ())).gateCount = 731 := by
   decide +kernel
 
 /-- The eight operations on `a = 5` and `b = 3`, in the order of the codes: `ltu`, `add`, `sub`,
-`and`, `or`, `not`, `neg`, and `eq`. Constant buses give the inputs. `decide +kernel` evaluates
+`and`, `or`, `not`, `shr`, and `eq`. Constant buses give the inputs. `decide +kernel` evaluates
 the circuit with `eval` in the kernel. -/
 example : [0, 1, 2, 3, 4, 5, 6, 7].map (fun o : BitVec 3 =>
       (do alu (← Bus.const o) (← Bus.const 5) (← Bus.const 3) :
         Circuit Bool (Bus Bool 16)).eval.toBitVec) =
-    [0, 8, 2, 1, 7, 0xFFFC, 0xFFFD, 0] := by
+    [0, 8, 2, 1, 7, 0xFFFC, 1, 0] := by
   decide +kernel
 
 /-- `ltu` on `a = 3` and `b = 5`, and `eq` on `a = 5` and `b = 5`. -/

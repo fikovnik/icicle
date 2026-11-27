@@ -92,8 +92,8 @@ theorem step_frame (rom : PAddr → Word) (n : Nat) (pc : PAddr) (xs t : List Wo
   | jz _ | swa _ | drop | dup | lw => match xs, h with | _ :: _, _ => rfl
   | alu op =>
     cases op with
-    -- `not` and `neg` read one word.
-    | not | neg => match xs, h with | _ :: _, _ => rfl
+    -- `not` and `shr` read one word.
+    | not | shr => match xs, h with | _ :: _, _ => rfl
     -- The other six operations read two words.
     | add | sub | and | or | eq | ltu => match xs, h with | _ :: _ :: _, _ => rfl
   -- These instructions read two words.

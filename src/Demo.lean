@@ -57,12 +57,12 @@ def wait (c : Config) (ms : Word) : List Instr :=
 66 instructions. `sck` must be 0 before the call, and it is 0 after it. After the call, the caller
 drops the result and the word.
 
-The ISA has no swap and no shift. Thus `dup2nd` puts a copy of the word on top, `dup` and `add`
-shift the copy left, and `ret` keeps it as the result. The MOSI pin is bit 7 of its port word,
-thus the first bit goes to the pin with no shift. The display samples `mosi` at the rising edge of
-`sck`, thus each unrolled block writes MOSI first. A rolled loop is slower: the body of `times`
-cannot change the word below its counter, thus one of them must be in a data word. Then a byte
-takes 135 instructions in place of 70, and the black screen 1.7 s in place of 0.9 s. -/
+The ISA has no swap and no shift to the left. Thus `dup2nd` puts a copy of the word on top, `dup`
+and `add` shift the copy left, and `ret` keeps it as the result. The MOSI pin is bit 7 of its port
+word, thus the first bit goes to the pin with no shift. The display samples `mosi` at the rising
+edge of `sck`, thus each unrolled block writes MOSI first. A rolled loop is slower: the body of
+`times` cannot change the word below its counter, thus one of them must be in a data word. Then a
+byte takes 135 instructions in place of 70, and the black screen 1.7 s in place of 0.9 s. -/
 def send : List Instr :=
   .dup2nd :: (List.replicate 8 [.dup, .swa mosiAddr.toNat, .push 1, .swa sckAddr.toNat,
     .push 0, .swa sckAddr.toNat, .dup, .alu .add]).flatten ++ [.ret]
@@ -82,9 +82,10 @@ def cmd (s : PAddr) (b : BitVec 15) (args : List (List Instr)) : List Instr :=
     args.flatMap (byte s)
 
 /-- The four data bytes of `0x2A` or `0x2B`: the first and the last coordinate of a range, each high
-byte first. The blocks `v` and `n` push the first coordinate and the length. The ISA has no shift,
-thus `ltu` gives the high byte: 1 above 255, else 0. This is correct only below 512. `send` sends
-only bits 7 to 0, thus the coordinate is its own low byte. -/
+byte first. The blocks `v` and `n` push the first coordinate and the length. A comparison with
+`ltu` gives the high byte: 1 above 255, else 0. This is correct only below 512. Eight `shr`
+instructions give the high byte of each word, but the comparison is shorter. `send` sends only
+bits 7 to 0, thus the coordinate is its own low byte. -/
 def range (v n : List Instr) : List (List Instr) :=
   let e := v ++ n ++ [.alu .add, .push 1, .alu .sub]
   [.push 255 :: v ++ [.alu .ltu], v, .push 255 :: e ++ [.alu .ltu], e]

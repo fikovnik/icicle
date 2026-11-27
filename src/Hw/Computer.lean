@@ -119,7 +119,7 @@ def Computer.fn (r : Regs) (io : BitVec 2 → Word) (x ir c m : Word) : Computer
 example : (computer ⟨Bus.ofFn 12 fun _ => (), Bus.ofFn 16 fun _ => (), Bus.ofFn 16 fun _ => (),
     Bus.ofFn 8 fun _ => (), ()⟩ (fun _ => Bus.ofFn 16 fun _ => ()) (Bus.ofFn 16 fun _ => ())
     (Bus.ofFn 16 fun _ => ()) (Bus.ofFn 16 fun _ => ()) (Bus.ofFn 16 fun _ => ())).gateCount =
-    4183 := by
+    4132 := by
   decide +kernel
 
 /-! ## Link 7 -/

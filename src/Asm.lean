@@ -89,7 +89,7 @@ def store (a : BitVec 12) (v : Word) : List Instr := pushConst v ++ [.swa a]
 /-- The mnemonic of an ALU operation. -/
 def aluName : AluOp → String
   | .add => "add" | .sub => "sub" | .and => "and" | .or => "or"
-  | .not => "not" | .neg => "neg" | .eq => "eq" | .ltu => "ltu"
+  | .not => "not" | .shr => "shr" | .eq => "eq" | .ltu => "ltu"
 
 /-- The listing of the program. Each instruction has one line: the address, the word, and the
 mnemonic. Before the instruction at an address, each name of the address gets the line `name:`.
