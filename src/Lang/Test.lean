@@ -82,6 +82,10 @@ def callsNext (f : Name) : Fn := { next with name := f, body := .call "c" "next"
 #guard !(prog (.call "c" "next" [u 1])).check
 -- `body` is an array of 256 words. It is not a scalar.
 #guard !(prog (.set "c" (v "body"))).check
+-- `c >> 8` with `c : u16`.
+#guard (prog (.set "c" (.op1 (.shr 8) (v "c")))).check
+-- `over >> 1` with `over : bool`.
+#guard !(prog (.set "c" (.op1 (.shr 1) (v "over")))).check
 -- A function can call an earlier function.
 #guard { prog .skip with fns := [next, callsNext "f"] }.check
 -- A function that calls itself.

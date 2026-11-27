@@ -38,8 +38,7 @@ fun *(a: u16, b: u16) : u16 =
   r
 
 // send(w, n) sends the top n bits of w, bit 15 first. The display reads mosi at each rising edge
-// of sck. The MOSI pin is bit 7 of its port word, and the language has no shift to the right.
-// Thus send tests bit 15 and writes 0x80 or 0.
+// of sck. The MOSI pin is bit 7 of its port word. Thus send tests bit 15 and writes 0x80 or 0.
 fun send(w: u16, n: u16) : unit =
   var x : u16 = w
   for i < n:

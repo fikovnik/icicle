@@ -33,7 +33,7 @@ def Ty.zero : Ty → Val
   | .u16 => .u16 0 | .bool => .bool false | .unit => .unit
 
 inductive Op1 where
-  | not | shl (k : Nat)
+  | not | shl (k : Nat) | shr (k : Nat)
 deriving DecidableEq, Repr
 
 inductive Op2 where
@@ -109,6 +109,7 @@ instance : Monad Res where
 def Op1.eval : Op1 → Val → Res Val
   | .not, .bool b => .ok (.bool !b)
   | .shl k, .u16 w => .ok (.u16 (w <<< k))
+  | .shr k, .u16 w => .ok (.u16 (w >>> k))
   | _, _ => .wrong
 
 def Op2.eval : Op2 → Val → Val → Res Val
