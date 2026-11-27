@@ -1,7 +1,7 @@
 name = "icicle"
 version = "0.1.0"
 srcDir = "src"
-defaultTargets = ["Isa", "Hw", "Asm", "Demo", "emit"]
+defaultTargets = ["Isa", "Hw", "Asm", "Demo", "Lang", "emit"]
 
 [leanOptions]
 autoImplicit = false
@@ -24,6 +24,11 @@ name = "Asm"
 # `Demo` is the test program of the board, with its test. Its root is `src/Demo.lean`.
 [[lean_lib]]
 name = "Demo"
+
+# `Lang.*` matches the root `Lang` and all its submodules, for example `Lang.Typing`.
+[[lean_lib]]
+name = "Lang"
+globs = ["Lang.*"]
 
 # The program `emit` writes the Verilog files to `build/`. Its root is `src/Emit.lean`.
 [[lean_exe]]
