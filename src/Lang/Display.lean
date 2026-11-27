@@ -76,24 +76,32 @@ compiles to a function of four arguments, because `Store` is a function type. Th
 builds the table again. -/
 def ofTable (t : List ((Name × Nat) × Val)) : Store := fun x i => (t.lookup (x, i)).getD .unit
 
-/-- The last display after a run of `P` from `c` until the work list is empty. The display samples
-the pins after each step, and each step gets the input word `inp`. The result is `none` on a trap,
-on a type error, or if the run does not terminate within `fuel` steps. -/
-def watch (P : Program) (inp : Word) : Nat → Config → Display → Option Display
+/-- The display after each step of a run of `P` from `c` until the work list is empty, the newest
+first, prepended to the earlier displays `ds`. The display samples the pins after each step, and
+each step gets the input word `inp`. The result is `none` on a trap, on a type error, or if the
+run does not terminate within `fuel` steps. -/
+def watch (P : Program) (inp : Word) : Nat → Config → List Display → Option (List Display)
   | 0, _, _ => none
-  | _, ([], _), d => some d
-  | n + 1, c, d => match step P inp c with
+  | _, ([], _), ds => some ds
+  | n + 1, c, ds => match step P inp c with
     | .ok (k, σ) =>
       let σ := ofTable (table P σ)
-      watch P inp n (k, σ) (d.see (pins σ))
+      watch P inp n (k, σ) ((ds.headD {}).see (pins σ) :: ds)
     | _ => none
 
-/-- The last display of the program `src` with the library for a screen of 8 x 4 pixels and the
-input word `inp`. It is `none` if `load` fails. -/
-def draw (src : String) (inp : Word) : Option Display :=
-  match load src (library 8 4) with
-  | .ok P => watch P inp 100000 P.init {}
+/-- The library for the tests: a screen of 8 x 4 pixels, and 2 iterations of the inner loop of
+`wait` for one millisecond. -/
+def lib : String := library 8 4 2
+
+/-- The displays of the program `src` with `lib` and the input word `inp`: the initial display,
+and one display after each step, the newest first. It is `none` if `load` fails. -/
+def displays (src : String) (inp : Word) : Option (List Display) :=
+  match load src lib with
+  | .ok P => watch P inp 100000 P.init [{}]
   | .error _ => none
+
+/-- The last display of the program `src`. -/
+def draw (src : String) (inp : Word) : Option Display := (displays src inp).bind List.head?
 
 /-- The pixels 0 to `w - 1` of the rows 0 to `h - 1`: `.` for 0, `#` for 1, `o` for 2. -/
 def picture (w h : Nat) (d : Display) : String :=
@@ -118,5 +126,29 @@ def picture (w h : Nat) (d : Display) : String :=
 #guard (draw "fun main() : unit =
   set_color(key_press())
   draw_rect(0, 0, 0, 0)" 0x24).map (·.px 0 0) == some 0x24
+
+/-- The current command and its data bytes at each change, in run order, each with its step
+number. The model keeps only the current command and its data bytes. Thus each received byte
+gives a new entry, unless it repeats the command before it. The first entry is the initial display
+at step 0. `ds` has the newest display first. -/
+def commands (ds : List Display) : List (Nat × Nat × List Nat) :=
+  (ds.reverse.zipIdx.foldl (fun l (d, i) =>
+    if l.head?.map (·.2) == some (d.cmd, d.args) then l else (i, d.cmd, d.args) :: l) []).reverse
+
+/-- The number of steps of the program `src`. -/
+def steps (src : String) : Option Nat := (displays src 0).map (·.length - 1)
+
+-- `init` sends the initialization sequence in the correct order. The NOP command 0x00 after it
+-- marks the end of its last delay. After the reset and after "sleep out", the gap before the next
+-- byte is more steps than a run of `wait(150)`. After "display on", the gap is more steps than a
+-- run of `wait(50)`.
+#guard match (displays "fun main() : unit =\n  init()\n  cmd(0)" 0).map commands,
+    steps "fun main() : unit = wait(150)", steps "fun main() : unit = wait(50)" with
+  | some cs, some w150, some w50 =>
+    let t (i : Nat) := (cs.getD i (0, 0, [])).1
+    cs.map (·.2) == [(0, []), (0x01, []), (0x11, []), (0x36, []), (0x36, [0x28]), (0x3A, []),
+      (0x3A, [0x55]), (0x29, []), (0, [])] &&
+    t 2 - t 1 > w150 && t 3 - t 2 > w150 && t 8 - t 7 > w50
+  | _, _, _ => false
 
 end Lang.LibraryTest

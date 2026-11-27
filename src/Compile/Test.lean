@@ -1,5 +1,6 @@
 import Compile
 import Isa.Stack
+import Hw.Board
 import Lang.Display
 import Lang.ParserTest
 
@@ -145,9 +146,11 @@ def diff (src : Except String Lang.Program) (inp : Nat → Word) (k : Nat) : Str
 word. -/
 def varying (i : Nat) : Word := .ofNat 16 (37 * i + 5)
 
-/-- The core program of `src` with the library for the screen `w` x `h`, or the error of `load`. -/
-def prog (src : String) (w : Nat := 320) (h : Nat := 240) : Except String Lang.Program :=
-  load src (library w h)
+/-- The core program of `src` with the library for the screen `w` x `h` and `turns` turns of the
+inner loop of `wait` for one millisecond, or the error of `load`. -/
+def prog (src : String) (w : Nat := 320) (h : Nat := 240) (turns : Nat := boardTurns) :
+    Except String Lang.Program :=
+  load src (library w h turns)
 
 /-! ### The programs of `Lang/ParserTest.lean` that terminate -/
 
@@ -301,9 +304,9 @@ fun main() : unit =
 
 /-! ### Compile errors -/
 
--- The library uses 22 data words. Thus 1002 more words fit, and 1003 do not.
-#guard ((prog "var a : u16[1002]\nfun main() : unit = sck = 1").bind Compile.compile).isOk
-#guard match (prog "var a : u16[1003]\nfun main() : unit = sck = 1").bind Compile.compile with
+-- The library uses 23 data words. Thus 1001 more words fit, and 1002 do not.
+#guard ((prog "var a : u16[1001]\nfun main() : unit = sck = 1").bind Compile.compile).isOk
+#guard match (prog "var a : u16[1002]\nfun main() : unit = sck = 1").bind Compile.compile with
   | .error e => e == "the variables need 1025 data words, more than 1024"
   | .ok _ => false
 
@@ -313,11 +316,11 @@ fun main() : unit =
   | .error e => e.startsWith "the program has"
   | .ok _ => false
 
--- `1 + (1 + (1 + ...))` with 250 additions needs 251 words above the 10 return addresses.
+-- `1 + (1 + (1 + ...))` with 250 additions needs 251 words above the 11 return addresses.
 #guard match (prog "fun main() : unit = sck = 1").bind fun P =>
     Compile.compile { P with main := .set "sck" ((List.replicate 250 ()).foldr
       (fun _ e => .op2 .add (.lit (.u16 1)) e) (.lit (.u16 1))) } with
-  | .error e => e == "the stack can need 261 words, more than 255"
+  | .error e => e == "the stack can need 262 words, more than 255"
   | .ok _ => false
 
 -- A port has one word. The type checker accepts a port with 2 words, but the compiler rejects it.
@@ -333,7 +336,8 @@ fun main() : unit =
 
 /-! ### The picture
 
-The program of `Lang/Display.lean` on the screen of 8 x 4 pixels. The display reads the pins of the
+The program of `Lang/Display.lean` with its library `LibraryTest.lib`: the screen of 8 x 4 pixels,
+and 2 iterations of the inner loop of `wait` for one millisecond. The display reads the pins of the
 machine after each instruction, and it must show the picture of the source test. -/
 
 def picture : String := "fun main() : unit =
@@ -345,13 +349,37 @@ def picture : String := "fun main() : unit =
   set_color(2)
   draw_rect(4, 2, 6, 3)"
 
-#guard diff (prog picture 8 4) varying 200000 == "end"
+#guard diff (prog picture 8 4 2) varying 200000 == "end"
 
-#guard match (prog picture 8 4).bind (runOf · varying 200000) with
+#guard match (prog picture 8 4 2).bind (runOf · varying 200000) with
   | .ok (_, r) => LibraryTest.picture 8 4 r.disp == "........
 ..###...
 ..##ooo.
 ....ooo."
   | .error _ => false
+
+/-! ### The delay
+
+The display delays are lower bounds. Thus `wait(ms)` must take at least `ms` milliseconds on the
+board. One instruction takes 2 clock cycles, thus one millisecond is `Hw.Board.kHz / 2`
+instructions. A run of 50 ms is too slow for the test. Thus the test runs `wait(0)`, `wait(1)`,
+and `wait(2)` with the library of the board, and it extrapolates the longer runs from them. -/
+
+/-- The number of instructions of the program `wait(ms)` with the library of the board, from the
+start to the halt loop of `main`. -/
+def waitRun (ms : Nat) : Option Nat :=
+  match (prog s!"fun main() : unit = wait({ms})").bind (runOf · varying 100000) with
+  | .ok (p, r) => if r.s.pc.toNat + 1 == p.code.length then some r.steps else none
+  | .error _ => none
+
+-- One iteration of the outer loop takes `w1 - w0` instructions, and `wait(2)` confirms it. Thus
+-- `wait(ms)` takes `w0 + ms * (w1 - w0)` instructions. `wait(1)`, `wait(2)`, and `wait(50)` take
+-- at least `ms` milliseconds, and `wait(50)` takes at most 5 % more than 50 ms.
+#guard match waitRun 0, waitRun 1, waitRun 2 with
+  | some w0, some w1, some w2 =>
+    let (turn, ms) := (w1 - w0, Hw.Board.kHz / 2)
+    w2 - w1 == turn && [1, 2, 50].all (fun k => w0 + k * turn ≥ k * ms) &&
+      100 * (w0 + 50 * turn) ≤ 105 * 50 * ms
+  | _, _, _ => false
 
 end Compile.Test
