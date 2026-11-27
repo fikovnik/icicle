@@ -1,6 +1,7 @@
 import Hw
 import Asm
 import Demo
+import Snake.Test
 
 /-!
 # Emit
@@ -14,7 +15,11 @@ input stream `inputs`.
 For the board, it writes the pin file, the ROM words and listing for `Demo.board`, and the ROM
 words for `Demo.sim`. The board test bench runs `Demo.sim` with `Demo.presses` and expects the
 bytes in `Demo.want`. The `#guard` in `Demo.lean` compares `Demo.want` against running `Demo.sim`
-on `Ports.step`. `make emit` runs this program in the root folder.
+on `Ports.step`.
+
+For Snake, it writes the ROM words and listing for `Snake.board`, the ROM words for `Snake.sim`,
+and a second board test bench. The machine run `Snake.Test.bench` supplies its expected bytes and
+button presses. `make emit` runs this program in the root folder.
 -/
 
 open Hw Asm
@@ -120,6 +125,9 @@ def main : IO Unit := do
   let p ← IO.ofExcept testProgram
   let b ← IO.ofExcept (Demo.program Demo.board)
   let s ← IO.ofExcept (Demo.program Demo.sim)
+  let snake ← IO.ofExcept (Snake.rom Snake.board)
+  let snakeSim ← IO.ofExcept (Snake.rom Snake.sim)
+  let (want, presses) ← IO.ofExcept Snake.Test.bench
   let ps := Demo.presses.map fun (pin, _, n) => (pin, n)
   IO.FS.createDirAll "build"
   IO.FS.writeFile "build/alu.v" (verilog "alu" aluFlat)
@@ -139,3 +147,7 @@ def main : IO Unit := do
   IO.FS.writeFile "build/board.lst" b.listing
   IO.FS.writeFile "build/board_sim.hex" (romHex s.rom)
   IO.FS.writeFile "build/board_tb.v" (Board.bench "build/board_sim.hex" Demo.want ps)
+  IO.FS.writeFile "build/snake.hex" (romHex snake.rom)
+  IO.FS.writeFile "build/snake.lst" snake.listing
+  IO.FS.writeFile "build/snake_sim.hex" (romHex snakeSim.rom)
+  IO.FS.writeFile "build/snake_tb.v" (Board.bench "build/snake_sim.hex" want presses)
