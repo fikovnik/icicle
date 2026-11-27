@@ -91,7 +91,7 @@ def store (a : BitVec 12) (v : Word) : List Instr := pushConst v ++ [.swa a]
 /-- The mnemonic of an ALU operation. -/
 def aluName : AluOp → String
   | .add => "add" | .sub => "sub" | .and => "and" | .or => "or"
-  | .not => "not" | .neg => "neg" | .eq => "eq" | .ltu => "ltu"
+  | .not => "not" | .shr => "shr" | .eq => "eq" | .ltu => "ltu"
 
 /-- Format the program listing. Each instruction takes one line with its address, encoded word,
 and mnemonic. Each name for an address appears as `name:` before that instruction. For `jmp`,

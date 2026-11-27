@@ -17,7 +17,7 @@ The circuit has two parts:
   computes from `decode` and `Sel.ofInstr`. As a result, instruction encodings live only in
   `decode`, and any encoding change in `decode` updates the decoder automatically.
 
-The constant-leaf trees contain many NAND gates: the four decoders account for 1020 of the 3405
+The constant-leaf trees contain many NAND gates: the four decoders account for 1020 of the 3354
 NAND gates. `yosys` removes these gates by constant propagation. On the FPGA, the four decoders
 take only 22 logic cells (`SB_LUT4`).
 
@@ -254,7 +254,7 @@ theorem eval_cpu (r : RegsB Bool) (ir c m : Bus Bool 16) :
 /-- The NAND gate count of the CPU circuit. Lean computes the count. -/
 example : (cpu ⟨Bus.ofFn 12 fun _ => (), Bus.ofFn 16 fun _ => (), Bus.ofFn 16 fun _ => (),
     Bus.ofFn 8 fun _ => (), ()⟩ (Bus.ofFn 16 fun _ => ()) (Bus.ofFn 16 fun _ => ())
-    (Bus.ofFn 16 fun _ => ())).gateCount = 3405 := by
+    (Bus.ofFn 16 fun _ => ())).gateCount = 3354 := by
   decide +kernel
 
 end Hw

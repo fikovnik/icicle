@@ -19,8 +19,10 @@ inductive AluOp where
   /-- Pop `b`, push the bitwise complement `~~~b`. This is not logical negation:
   `~~~1 = 0xFFFE`. -/
   | not
-  /-- Pop `b`, push the two's complement `-b`, which is `0 - b`. -/
-  | neg
+  /-- Pop `b`, push `b >>> 1`, the 1-bit logical right shift. The top bit of the result is 0:
+  `0x8001 >>> 1 = 0x4000`. Eight `shr` instructions give the high byte of a word. No operation
+  computes `-b` directly: `push 0`, then `b`, then `sub` produces the two's complement `-b`. -/
+  | shr
   /-- Pop `b`, pop `a`, push 1 if `a = b`, else 0. -/
   | eq
   /-- Pop `b`, pop `a`, push 1 if `a < b` as unsigned numbers, else 0. -/
@@ -29,20 +31,20 @@ deriving Repr, DecidableEq
 
 /-- Evaluate an ALU operation on the second word `a` and the top word `b`. The definition is
 polymorphic over bit width `n` because the ALU circuit theorem quantifies over width. `not` and
-`neg` ignore `a`. -/
+`shr` ignore `a`. -/
 def AluOp.eval {n : Nat} : AluOp → BitVec n → BitVec n → BitVec n
   | .add, a, b => a + b
   | .sub, a, b => a - b
   | .and, a, b => a &&& b
   | .or,  a, b => a ||| b
   | .not, _, b => ~~~b
-  | .neg, _, b => -b
+  | .shr, _, b => b >>> 1
   | .eq,  a, b => if a = b then 1 else 0
   | .ltu, a, b => if a < b then 1 else 0
 
-/-- `not` and `neg` are unary: they pop one word. The other six operations pop two words. -/
+/-- `not` and `shr` are unary: they pop one word. The other six operations pop two words. -/
 def AluOp.unary : AluOp → Bool
-  | .not | .neg => true
+  | .not | .shr => true
   | _ => false
 
 /-- Instruction set. Each instruction sets `pc := pc + 1`, except `jmp`, `jz`, `call`, and
@@ -97,7 +99,7 @@ deriving Repr, DecidableEq
 the ALU circuit uses these three bits as its select wires. The operation word for `ltu` is 8,
 so its code is 0. -/
 def AluOp.ofCode : BitVec 3 → AluOp
-  | 0 => .ltu | 1 => .add | 2 => .sub | 3 => .and | 4 => .or | 5 => .not | 6 => .neg | 7 => .eq
+  | 0 => .ltu | 1 => .add | 2 => .sub | 3 => .and | 4 => .or | 5 => .not | 6 => .shr | 7 => .eq
 
 /-- Decode an operation word into an instruction. `o` is bits 3 to 0 of the word. Operations 1
 to 8 are `alu` operations, and `AluOp.ofCode` decodes the operation from bits 2 to 0.
@@ -136,7 +138,7 @@ def encode : Instr → Word
   | .alu .and => 0x0003
   | .alu .or  => 0x0004
   | .alu .not => 0x0005
-  | .alu .neg => 0x0006
+  | .alu .shr => 0x0006
   | .alu .eq  => 0x0007
   | .alu .ltu => 0x0008
   | .drop   => 0x0009

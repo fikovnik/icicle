@@ -59,13 +59,13 @@ def wait (c : Config) (ms : Word) : List Instr :=
 66 instructions. `sck` must be 0 before the call and returns to 0 afterward. After the call,
 the caller drops both the result and the input word.
 
-The ISA has no swap and no shift. Instead, `dup2nd` copies the word to the stack top, `dup` and
-`add` shift it left, and `ret` keeps it as the result. Because MOSI is bit 7 of its port word,
-the first bit reaches the pin with no shift. The display samples `mosi` on the rising edge of
-`sck`, so each unrolled block writes MOSI first. A rolled loop is slower because the body of
-`times` cannot change the word below its counter. One of those values must then stay in a data
-word. A byte then takes 135 instructions instead of 70, and the black screen takes 1.7 s
-instead of 0.9 s. -/
+The ISA has no swap and no left shift. Instead, `dup2nd` copies the word to the stack top,
+`dup` and `add` shift it left, and `ret` keeps it as the result. Because MOSI is bit 7 of its
+port word, the first bit reaches the pin with no shift. The display samples `mosi` on the
+rising edge of `sck`, so each unrolled block writes MOSI first. A rolled loop is slower because
+the body of `times` cannot change the word below its counter. One of those values must then
+stay in a data word. A byte then takes 135 instructions instead of 70, and the black screen
+takes 1.7 s instead of 0.9 s. -/
 def send : List Instr :=
   .dup2nd :: (List.replicate 8 [.dup, .swa mosiAddr.toNat, .push 1, .swa sckAddr.toNat,
     .push 0, .swa sckAddr.toNat, .dup, .alu .add]).flatten ++ [.ret]
@@ -85,10 +85,10 @@ def cmd (s : PAddr) (b : BitVec 15) (args : List (List Instr)) : List Instr :=
     args.flatMap (byte s)
 
 /-- The four data bytes for `0x2A` or `0x2B`: start and end coordinates of a range, high byte
-first. Blocks `v` and `n` push the start coordinate and the length. Because the ISA has no
-shift, `ltu` computes the high byte (1 above 255, otherwise 0). This works only below 512.
-Because `send` transmits only bits 7 to 0, the coordinate serves directly as its own low
-byte. -/
+first. Blocks `v` and `n` push the start coordinate and the length. An `ltu` comparison
+computes the high byte (1 above 255, otherwise 0), which works only below 512. Eight `shr`
+instructions give the high byte for any word, but the comparison is shorter. Because `send`
+transmits only bits 7 to 0, the coordinate serves directly as its own low byte. -/
 def range (v n : List Instr) : List (List Instr) :=
   let e := v ++ n ++ [.alu .add, .push 1, .alu .sub]
   [.push 255 :: v ++ [.alu .ltu], v, .push 255 :: e ++ [.alu .ltu], e]
