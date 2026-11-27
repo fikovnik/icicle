@@ -49,7 +49,7 @@ conj      = cmp {"&&" cmp}
 cmp       = bor {("==" | "!=" | "<" | "<=" | ">" | ">=") bor}
 bor       = band {"|" band}
 band      = shift {"&" shift}
-shift     = sum {"<<" sum}                          (the right side is a constant)
+shift     = sum {("<<" | ">>") sum}                 (the right side is a constant)
 sum       = term {("+" | "-") term}
 term      = unary {"*" unary}
 unary     = "!" unary | atom
@@ -112,7 +112,7 @@ def keywords : List String :=
 /-- Each two-character symbol comes before its first character. Thus the lexer takes the longest
 match. -/
 def symbols : List String :=
-  ["<<", "<=", ">=", "==", "!=", "&&", "||",
+  ["<<", ">>", "<=", ">=", "==", "!=", "&&", "||",
    "(", ")", "[", "]", ":", ",", ";", "=", "<", ">", "+", "-", "*", "&", "|", "!"]
 
 /-- The value of the digits `ds` in the base `b`. It is `none` if `ds` is empty, or if a character
@@ -436,11 +436,12 @@ partial def cmp : P Expr := chainl bor
 partial def bor : P Expr := chainl band [("|", .op2 .or)]
 /-- `a & b`: the bitwise AND of two words. -/
 partial def band : P Expr := chainl shift [("&", .op2 .and)]
-/-- `a << k` shifts `a` left by `k` bits. The core operation contains `k`, thus `k` must be a
-constant. -/
+/-- `a << k` and `a >> k` shift `a` left and right by `k` bits. `>>` is a logical shift: it fills
+the top `k` bits with 0. The core operation contains `k`, thus `k` must be a constant. -/
 partial def shift : P Expr := do
   let a ← sum
-  return (← many (key "<<" *> count sum)).foldl (fun a k => .op1 (.shl k) a) a
+  let os ← many (keys [("<<", Op1.shl), (">>", .shr)] <*> count sum)
+  return os.foldl (fun a o => .op1 o a) a
 /-- `a + b` and `a - b` on words, modulo 2^16. -/
 partial def sum : P Expr := chainl term [("+", .op2 .add), ("-", .op2 .sub)]
 /-- `a * b` on words, modulo 2^16. -/
@@ -601,6 +602,7 @@ def Expr.text : Expr → String
   | .idx x i => s!"{x}[{i.text}]"
   | .op1 .not e => s!"!{e.text}"
   | .op1 (.shl k) e => s!"({e.text} << {k})"
+  | .op1 (.shr k) e => s!"({e.text} >> {k})"
   | .op2 o a b => s!"({a.text} {o.text} {b.text})"
   | .ite c t e => s!"(if {c.text}: {t.text} else: {e.text})"
 

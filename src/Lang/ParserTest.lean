@@ -293,6 +293,38 @@ fun main() : unit =
   | some σ => σ "sck" 0 == .u16 13 && σ "mosi" 0 == .u16 42
   | none => false
 
+/-! ### Shifts
+
+`x` is 0xABCD. `>>` is a logical shift, which fills the top bits with 0:
+* `p[0]` is `x >> 8` = 0xAB, `p[1]` is `x >> 16` = 0, and `p[2]` is `1 >> 1` = 0.
+* `p[3]` is `(x << 4) >> 4` = 0xBCD0 >> 4 = 0x0BCD. Thus it clears the top four bits of `x`.
+
+The other words test the precedence. With a different precedence, each word gets the value in
+parentheses:
+* `<<` and `>>` have the same precedence, and they are left-associative. `p[4]` is
+  `x << 4 >> 4` = 0x0BCD (`x << (4 >> 4)` = 0xABCD), and `p[5]` is `x >> 4 << 4` = 0xABC0
+  (`x >> (4 << 4)` = 0).
+* `+` binds tighter than `>>`: `p[6]` is `x >> 4 + 4` = `x >> 8` = 0xAB (`(x >> 4) + 4` = 0xAC0).
+* `>>` binds tighter than `&`: `p[7]` is `x >> 8 & 0xF0` = 0xA0 (`x >> (8 & 0xF0)` = 0xABCD). -/
+
+def shifts : String := "var x : u16 = 0xABCD
+var p : u16[8]
+fun main() : unit =
+  p[0] = x >> 8
+  p[1] = x>>16
+  p[2] = 1 >> 1
+  p[3] = (x << 4) >> 4
+  p[4] = x << 4 >> 4
+  p[5] = x >> 4 << 4
+  p[6] = x >> 4 + 4
+  p[7] = x >> 8 & 0xF0
+"
+
+#guard match finish shifts 0 with
+  | some σ => (List.range 8).map (σ "p") ==
+      [0xAB, 0, 0, 0x0BCD, 0x0BCD, 0xABC0, 0xAB, 0xA0].map (.u16 ·)
+  | none => false
+
 /-! ## 3. The exact core program of the parser -/
 
 deriving instance BEq for Expr, Stmt, Var, Fn, Program
@@ -368,6 +400,10 @@ def w (k : Nat) : Expr := .lit (.u16 (BitVec.ofNat 16 k))
       (.seq (.call "main._0u16" "*" [.op2 .add (w 4) (w 1), .var "sck"])
         (.set "mosi" (.var "main._0u16"))) }
 
+-- `ctl << 4 >> 4` is `(ctl << 4) >> 4`. The shift count is a part of the operation.
+#guard gives "fun main() : unit = sck = ctl << 4 >> 4"
+  { vars := ports, fns := [], main := .set "sck" (.op1 (.shr 4) (.op1 (.shl 4) (.var "ctl"))) }
+
 -- Each statement counts its temporary variables from 0. Thus two statements share `main._0u16`.
 #guard match parse
     "fun f(x: u16) : u16 = x\nfun main() : unit =\n  sck = f(1) + 1\n  mosi = f(2) + 1" with
@@ -406,6 +442,11 @@ def w (k : Nat) : Expr := .lit (.u16 (BitVec.ofNat 16 k))
 /-- info: "line 2: expected a constant of the type u16" -/
 #guard_msgs in #eval err "fun f() : u16 = 1\nconst C : u16 = f()\nfun main() : unit = sck = C"
 
+-- The right side of `>>` and of `<<` must be a constant.
+/-- info: "line 1: expected a constant of the type u16" -/
+#guard_msgs in #eval err "fun main() : unit = sck = ctl >> sck"
+#guard err "fun main() : unit = sck = ctl >> sck" == err "fun main() : unit = sck = ctl << sck"
+
 /-- info: "line 3: expected the end of the line" -/
 #guard_msgs in #eval err "fun f(x: u16) : u16 = x\nfun main() : unit =\n  f(1) + 2"
 
@@ -427,6 +468,9 @@ def w (k : Nat) : Expr := .lit (.u16 (BitVec.ofNat 16 k))
 
 /-- info: "type error in 'main': if head: ..." -/
 #guard_msgs in #eval err "var head : u16\nfun main() : unit =\n  if head: sck = 1"
+
+/-- info: "type error in 'main': sck = (b >> 1)" -/
+#guard_msgs in #eval err "var b : bool\nfun main() : unit = sck = b >> 1"
 
 /-- info: "line 1: 'later' is not a function above this line" -/
 #guard_msgs in #eval err "fun main() : unit = sck = later(1)\nfun later(x: u16) : u16 = x"

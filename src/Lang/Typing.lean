@@ -11,7 +11,7 @@ namespace Lang
 open Isa (Word)
 
 def Op1.sig : Op1 → Ty × Ty
-  | .not => (.bool, .bool) | .shl _ => (.u16, .u16)
+  | .not => (.bool, .bool) | .shl _ | .shr _ => (.u16, .u16)
 
 def Op2.sig : Op2 → Ty × Ty × Ty
   | .eq | .lt => (.u16, .u16, .bool)
@@ -162,7 +162,7 @@ theorem Op1.eval_safe {o : Op1} {v : Val} (h : v.ty = o.sig.1) :
   | not =>
     obtain ⟨b, rfl⟩ := Val.bool_of_ty h
     rfl
-  | shl k =>
+  | shl _ | shr _ =>
     obtain ⟨w, rfl⟩ := Val.u16_of_ty h
     rfl
 
