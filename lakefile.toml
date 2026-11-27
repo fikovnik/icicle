@@ -1,7 +1,7 @@
 name = "icicle"
 version = "0.1.0"
 srcDir = "src"
-defaultTargets = ["Isa", "Hw", "Asm", "Demo", "Lang", "emit"]
+defaultTargets = ["Isa", "Hw", "Asm", "Demo", "Lang", "Compile", "emit"]
 
 [leanOptions]
 autoImplicit = false
@@ -29,6 +29,11 @@ name = "Demo"
 [[lean_lib]]
 name = "Lang"
 globs = ["Lang.*"]
+
+# `Compile.*` matches the root `Compile` and all its submodules, for example `Compile.Correct`.
+[[lean_lib]]
+name = "Compile"
+globs = ["Compile.*"]
 
 # The program `emit` writes the Verilog files to `build/`. Its root is `src/Emit.lean`.
 [[lean_exe]]
