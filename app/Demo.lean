@@ -1,7 +1,7 @@
 import Asm
 import Isa.Ports
 import Isa.Stack
-import Hw.Board
+import Verilog.Board
 
 /-!
 # The test program of the board
@@ -132,74 +132,5 @@ def program (c : Config) : Except String Program := assemble do
     store 0 0 ++ store 1 0 ++ store 2 c.width ++ store 3 c.height ++ box 0 ++
     store 0 ((c.width - c.rectW) / 2) ++ store 1 ((c.height - c.rectH) / 2) ++ store 2 c.rectW ++
     store 3 c.rectH ++ box 0x001F ++ frame ++ [.jmp (0 - .ofNat 12 frame.length)])
-
-/-! ## The test -/
-
-/-- The same state, with the data words 0 to 7 and the four port words in an association list.
-Each other data word is 0, and the program does not use it. `Ports.step` wraps the RAM in one more
-closure for each instruction, and a read goes through all of them. Without `flat`, this file takes
-86 s, not 1.6 s. -/
-def flat (s : State) : State :=
-  let ws := (List.range 8 ++ List.range' 0x400 4).map fun i =>
-    (BitVec.ofNat 16 i, s.ram (.ofNat 16 i))
-  { s with ram := fun a => (ws.lookup a).getD 0 }
-
-/-- Instance search does not unfold `StackOk`. This instance unfolds it to two comparisons of
-numbers, which `decide` evaluates. -/
-instance {d rom n s} : Decidable (StackOk d rom n s) := inferInstanceAs (Decidable (_ ∧ _))
-
-/-- The trace of `p` on `Ports.step`, with one instruction for each input word of `xs`. For each
-state: the pins, and whether the stack premise of `Hw.run_computer` holds for the next instruction.
-The ROM is a precomputed array, because `Program.rom` encodes all the code for each word: without
-the array, this file takes 20 s. -/
-def trace (p : Program) (xs : List Word) : List (Ports.Pins × Bool) :=
-  let a := Array.ofFn (n := 2048) fun i => p.rom (.ofNat 11 i)
-  let rom := fun pc : PAddr => a.getD (pc.toNat % 2048) 0
-  let ss := xs.scanl (fun s x => flat (Ports.step rom x s)) ⟨0, [], fun _ => 0⟩
-  ss.map fun s => (Ports.pins s, decide (StackOk 255 rom 1028 s))
-
-/-- The bits that the display samples from the pins `ps`: `dc` and `mosi` at each rising edge of
-`sck`. The test is stricter than the display: `dc` must not change in a byte. -/
-def edges (ps : List Ports.Pins) : List (Bool × Bool) :=
-  (ps.zip ps.tail).filterMap fun (p, q) => if !p.sck && q.sck then some (q.dc, q.mosi) else none
-
-/-- The bits of the bytes `bs`, bit 7 first, each with the `dc` level of its byte. -/
-def bits (bs : List (Bool × Nat)) : List (Bool × Bool) :=
-  bs.flatMap fun (dc, b) => (List.range 8).reverse.map fun i => (dc, b.testBit i)
-
-/-- Each entry is a pin, its bit in the input word, and a duration in instructions. The pin `""`
-means no button. A button stays pressed for 3 frames or more after the rectangle reaches the edge.
-Thus a small timing shift of the entries, for example by the synchronizers of the board, does not
-change the bytes. -/
-def presses : List (String × Nat × Nat) :=
-  [("", 0, 33000), ("BTN_RIGHT", 8, 6000), ("", 0, 1000), ("BTN_UP", 4, 6000), ("", 0, 1000),
-    ("BTN_LEFT", 32, 9000), ("", 0, 1000), ("BTN_DOWN", 16, 9000), ("", 0, 1000)]
-
-/-- Each command byte with `dc` 0, then its data bytes with `dc` 1. -/
-def bytes (cs : List (Nat × List Nat)) : List (Bool × Nat) :=
-  cs.flatMap fun (c, d) => (false, c) :: d.map ((true, ·))
-
-/-- The commands of `rect` for the corner `(x, y)`, the size `w` x `h`, and `color`. Each high byte
-of a coordinate is 0, thus the coordinates must be below 256. -/
-def fill (x y w h color : Nat) : List (Nat × List Nat) :=
-  [(0x2A, [0, x, 0, x + w - 1]), (0x2B, [0, y, 0, y + h - 1]),
-    (0x2C, (List.replicate (w * h) [color / 256, color % 256]).flatten)]
-
-/-- The bytes that the display must read from `sim` with `presses`: the initialization, the black
-screen, and the rectangle at each corner of `cs`. RIGHT moves it once to the edge, UP once, LEFT
-twice, and DOWN twice. A move fills the rectangle at the old corner with black and at the new
-corner with blue, and a frame at an edge sends no byte. The board test bench also uses this list. -/
-def want : List (Bool × Nat) :=
-  let cs := [(5, 5), (10, 5), (10, 0), (5, 0), (0, 0), (0, 5), (0, 10)]
-  bytes ([(0x01, []), (0x11, []), (0x36, [0x28]), (0x3A, [0x55]), (0x29, [])] ++ fill 0 0 13 12 0 ++
-    fill 5 5 3 2 31 ++ (cs.zip cs.tail).flatMap fun ((x, y), (x', y')) =>
-      fill x y 3 2 0 ++ fill x' y' 3 2 31)
-
--- The test: the display reads `want`, LED1 is on at the end, and each state has the stack premise.
-#guard match program sim with
-  | .ok p =>
-    let t := trace p (presses.flatMap fun (_, w, n) => .replicate n (.ofNat 16 w))
-    edges (t.map (·.1)) == bits want && t.getLast?.map (·.1.led1) == some true && t.all (·.2)
-  | .error _ => false
 
 end Demo

@@ -1,7 +1,7 @@
 name = "icicle"
 version = "0.1.0"
-srcDir = "src"
-defaultTargets = ["Isa", "Hw", "Asm", "Demo", "CoreLang", "Compile", "Lang", "Snake", "emit"]
+defaultTargets = ["Isa", "Hw", "Asm", "CoreLang", "Compile", "Lang", "App", "Verilog", "emit"]
+testDriver = "Test"
 
 [leanOptions]
 autoImplicit = false
@@ -10,43 +10,63 @@ relaxedAutoImplicit = false
 # `Isa.*` matches the root `Isa` and all its submodules, for example `Isa.Stack`.
 [[lean_lib]]
 name = "Isa"
+srcDir = "src"
 globs = ["Isa.*"]
 
 # `Hw.*` matches the root `Hw` and all its submodules, for example `Hw.Gates`.
 [[lean_lib]]
 name = "Hw"
+srcDir = "src"
 globs = ["Hw.*"]
 
-# `Asm` is the assembler, with its tests. Its root is `src/Asm.lean`.
+# `Asm` is the assembler. Its root is `src/Asm.lean`.
 [[lean_lib]]
 name = "Asm"
-
-# `Demo` is the test program of the board, with its test. Its root is `src/Demo.lean`.
-[[lean_lib]]
-name = "Demo"
+srcDir = "src"
 
 # `CoreLang.*` matches the core language: the root `CoreLang` with the syntax and the semantics,
 # and the printer `CoreLang.Print`.
 [[lean_lib]]
 name = "CoreLang"
+srcDir = "src"
 globs = ["CoreLang.*"]
 
 # `Compile.*` matches the root `Compile` and all its submodules, for example `Compile.Correct`.
 [[lean_lib]]
 name = "Compile"
+srcDir = "src"
 globs = ["Compile.*"]
 
 # `Lang.*` matches the language: the root `Lang` and all its submodules, for example `Lang.Parser`.
 [[lean_lib]]
 name = "Lang"
+srcDir = "src"
 globs = ["Lang.*"]
 
-# `Snake.*` matches the game: the root `Snake` and its tests `Snake.Test`.
+# `App` has the programs for the board: the test program `Demo`, the game `Snake`, and the
+# library `Library` of the language. Each root is a file in `app/`.
 [[lean_lib]]
-name = "Snake"
-globs = ["Snake.*"]
+name = "App"
+srcDir = "app"
+roots = ["Demo", "Snake", "Library"]
 
-# The program `emit` writes the Verilog files to `build/`. Its root is `src/Emit.lean`.
+# `Verilog.+` matches each submodule of `Verilog`: the tools that emit Verilog text. These are the
+# printer, the modules, the machine, and the board. `Verilog` has no root file.
+[[lean_lib]]
+name = "Verilog"
+srcDir = "tools"
+globs = ["Verilog.+"]
+
+# `Test` has the tests, the test harness, the input of the test benches, and the measurements.
+# `lake test` builds it, and each `#guard` runs in the build.
+[[lean_lib]]
+name = "Test"
+srcDir = "test"
+roots = ["Harness", "Bench", "Measure", "IsaTest", "HwTest", "AsmTest", "DemoTest", "CompileTest",
+  "LangTest", "SnakeTest"]
+
+# The program `emit` writes the Verilog files to `build/`. Its root is `tools/Emit.lean`.
 [[lean_exe]]
 name = "emit"
+srcDir = "tools"
 root = "Emit"

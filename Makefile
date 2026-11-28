@@ -7,10 +7,14 @@ PORT ?= $(wildcard /dev/cu.usbmodem*)
 # The iCE40 simulation models of yosys. The test bench of the board needs SB_GB.
 CELLS = $(shell yosys-config --datdir)/ice40/cells_sim.v
 
-.PHONY: build emit sim bitstream flash board flash-board snake flash-snake clean
+.PHONY: build test emit sim bitstream flash board flash-board snake flash-snake clean
 
 build:
 	lake build
+
+# Build the tests. Each `#guard` runs in the build.
+test:
+	lake test
 
 emit:
 	lake exe emit
