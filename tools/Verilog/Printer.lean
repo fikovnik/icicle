@@ -5,8 +5,14 @@ import Hw.Bus
 
 The printer emits a circuit as a Verilog module. A module is one circuit `f`, polymorphic in `V`,
 from an input bus of `n` wires to an output bus of `m` wires. With `V := String`, a wire is its
-Verilog net name. The same value `f` goes to the printer, to `Circuit.eval` in the test bench, and
-to the theorems. Thus the emitted module and the circuit of the proofs come from the same value.
+Verilog net name. For the modules `alu` and `demo`, the same value `f` goes to the printer, to
+`Circuit.eval` in the test bench, and to the theorems. Thus the emitted module and the circuit of
+the proofs come from the same value.
+
+The module `computer` is different. The printer takes `computerFlat` of
+`tools/Verilog/Machine.lean`: the circuit `computer` with one input bus and one output bus. No
+theorem covers `computerFlat`. The test bench `machine_tb` detects a wrong offset in it, because
+its expected values come from `Computer.fn`, not from `computerFlat`.
 
 The input port is always `i`, and the output port is always `o`. Thus a port name cannot clash
 with the name `w{k}` of a cell net. The port widths come from the type of `f`.

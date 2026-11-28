@@ -3,9 +3,9 @@ import Hw.Alu
 /-!
 # The modules for the Verilog printer
 
-The program `emit` writes two circuits as Verilog modules: the demo for the board and the 16-bit
-ALU. A module has one input bus and one output bus. This file defines the two circuits in this
-form, with a theorem for each circuit.
+This file defines two of the circuits that the program `emit` writes as Verilog modules: the demo
+for the board and the 16-bit ALU. A module has one input bus and one output bus. The two circuits
+have this form, and each circuit has a theorem.
 
 `alu` has three input buses, thus `aluFlat` is the ALU with one input bus. The adapter from the
 port `i` to the three arguments of `alu` is part of the circuit `aluFlat`, not of the printer.

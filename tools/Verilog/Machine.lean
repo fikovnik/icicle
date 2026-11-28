@@ -1,5 +1,5 @@
 import Hw.Computer
-import Hw.Verilog
+import Verilog.Printer
 
 /-!
 # The machine
@@ -10,7 +10,7 @@ of the registers and of the port registers, and the three memories.
 The file has three parts:
 
 * `computerFlat`: the circuit `computer` with one input bus and one output bus. The printer of
-  `Hw/Verilog.lean` emits it as the module `computer`.
+  `tools/Verilog/Printer.lean` emits it as the module `computer`.
 * `machine`: the Verilog text of the module `machine`, with the flip-flops, the memories, and the
   module `computer`. Its `always` block is `Computer.tick` in Verilog.
 * `machineBench`: a test bench. Before each clock edge, it drives a word of an input stream on the
@@ -74,7 +74,7 @@ the ROM words. The port `x` is the input word. The port `regs` exposes the regis
   file `ROM`, and it sets each word of the two other memories to 0.
 * `comb`: the module `computer`, the combinational logic. It takes `x` directly from the port.
 * The `always` block: one clock edge. Each line computes one field of the state of
-  `Computer.tick`. The two lines with `if` are `Port.tick`. All nonblocking assignments `<=` take
+  `Computer.tick`. The two lines with `if` are `put`. All nonblocking assignments `<=` take
   effect at the same edge, thus each memory reads the word from before the edge.
 
 `(* no_rw_check *)` tells `yosys` to add no logic for a read and a write to the same address on
@@ -114,12 +114,6 @@ endmodule
 /-- The registers as one 53-bit value, in the layout of the port `regs`: the same order as the bus
 `regs` of `computerFlat`. -/
 def Regs.flat (r : Regs) : BitVec 53 := BitVec.ofBool r.phase ++ r.sp ++ r.n ++ r.t ++ r.pc
-
-/-- The initial state of the module `machine`: all registers 0, all words 0, and all port
-registers 0. The module has no initial value for `ir`, `c`, and `m`, but the first cycle is a
-fetch cycle, which does not use them. -/
-def Computer.start : Computer.State :=
-  ⟨⟨0, 0, 0, 0, false⟩, 0, 0, 0, fun _ => 0, fun _ => 0, fun _ => 0⟩
 
 /-- The file of the ROM words for `$readmemh`: 2048 lines, one for each address from 0. Each line
 is a word in four hex digits. -/
