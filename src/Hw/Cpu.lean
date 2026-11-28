@@ -1,4 +1,4 @@
-import Hw.Model
+import Hw.Cycle
 import Hw.Alu
 
 /-!

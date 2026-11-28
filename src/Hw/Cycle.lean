@@ -1,5 +1,4 @@
-import Isa.Stack
-import Isa.Ports
+import IsaPorts
 
 /-!
 # The cycle model of the computer: a table of words
