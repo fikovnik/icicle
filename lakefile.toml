@@ -1,7 +1,7 @@
 name = "icicle"
 version = "0.1.0"
 srcDir = "src"
-defaultTargets = ["Isa", "Hw", "Asm", "Demo", "Lang", "Compile", "Snake", "emit"]
+defaultTargets = ["Isa", "Hw", "Asm", "Demo", "CoreLang", "Compile", "Lang", "Snake", "emit"]
 
 [leanOptions]
 autoImplicit = false
@@ -25,15 +25,21 @@ name = "Asm"
 [[lean_lib]]
 name = "Demo"
 
-# `Lang.*` matches the root `Lang` and all its submodules, for example `Lang.Typing`.
+# `CoreLang.*` matches the core language: the root `CoreLang` with the syntax and the semantics,
+# and the printer `CoreLang.Print`.
 [[lean_lib]]
-name = "Lang"
-globs = ["Lang.*"]
+name = "CoreLang"
+globs = ["CoreLang.*"]
 
 # `Compile.*` matches the root `Compile` and all its submodules, for example `Compile.Correct`.
 [[lean_lib]]
 name = "Compile"
 globs = ["Compile.*"]
+
+# `Lang.*` matches the language: the root `Lang` and all its submodules, for example `Lang.Parser`.
+[[lean_lib]]
+name = "Lang"
+globs = ["Lang.*"]
 
 # `Snake.*` matches the game: the root `Snake` and its tests `Snake.Test`.
 [[lean_lib]]
