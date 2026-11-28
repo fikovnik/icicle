@@ -73,8 +73,8 @@ structure Screen where
   d : Display := {}
   (ctl mosi sck : Word := 0)
 
-/-- After each port write, the display samples the pins: `ctl` bit 0, `mosi` bit 7, and `sck`
-bit 0, as in `pins` in `test/DemoTest.lean`. -/
+/-- After each port write, the display samples the pins. `dc` is `ctl` bit 0, `mosi` is `mosi`
+bit 7, and `sck` is `sck` bit 0. -/
 def Screen.write (s : Screen) : Port × Word → Screen
   | (p, v) =>
     let s := match p with

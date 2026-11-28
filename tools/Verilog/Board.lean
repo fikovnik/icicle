@@ -43,9 +43,9 @@ def pins : List (String × Nat × String) := [
   inverted pin, so 1 means pressed and the initial value 0 means released.
 * `m`: the `machine` instance. Input word bits 0 to 5 hold `BUT1`, `BUT2`, UP, RIGHT, DOWN, and
   LEFT.
-* The `assign` statements repeat the bit mapping of `pins` in `test/DemoTest.lean`, and no proof
-  connects the two. `io` stores port register `i` in bits `16 * i` through `16 * i + 15`. Only
-  `bench` tests these wiring lines, and it does not test LED2. -/
+* The `assign` statements repeat the bit mapping of `Harness.Screen.write`, and no proof connects
+  the two. `io` stores port register `i` in bits `16 * i` through `16 * i + 15`. Only `bench`
+  tests these wiring lines, and it does not test LED2. -/
 def top : String :=
   s!"module board #(parameter ROM = \"build/board.hex\")
     ({", ".intercalate (pins.map fun (n, _, d) => s!"{d} {n}")});

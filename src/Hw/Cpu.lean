@@ -9,17 +9,18 @@ This file builds a single-cycle combinational NAND-gate circuit for the CPU and 
 
 The circuit has two parts:
 
-* The datapath computes all next-register candidates: `pc + 1`, `pc + o`, `sp + 1`, `sp - 1`,
-  the ALU result, and the instruction fields. For each register, a `select` multiplexer picks
-  one candidate.
+* The datapath computes the next-register candidates: `pc + 1`, `pc + o`, `sp + 1`, the ALU
+  result, and the instruction fields. The candidate `sp - 1` arrives as an input. For each
+  register, a `select` multiplexer picks one candidate.
 * The decoder drives the select wires, and `Sel.ofInstr` defines the control signals for each
   instruction. Each decoder consists of two `select` trees with constant leaves that Lean
   computes from `decode` and `Sel.ofInstr`. As a result, instruction encodings live only in
   `decode`, and any encoding change in `decode` updates the decoder automatically.
 
 The constant-leaf trees contain many NAND gates. Each decoder uses 30 bus multiplexers, and the
-four decoders account for 1020 of the 3354 NAND gates. `yosys` removes these gates by constant
-propagation. On the FPGA, the four decoders take only 22 logic cells (`SB_LUT4`).
+four decoders account for 1020 of the 3258 NAND gates. `yosys` removes these gates by constant
+propagation. On the FPGA, the four decoders take only 21 `SB_LUT4` lookup tables (23 logic cells
+after routing).
 
 The proof has three steps:
 
@@ -167,20 +168,21 @@ def OutB.toOut (o : OutB Bool) : Out :=
   ⟨o.next.toRegs, o.stackWe,
     if o.dataWe then some (o.dataAddr.toBitVec, o.dataWord.toBitVec) else none⟩
 
-/-- The CPU circuit for one cycle. `ir`, `c`, and `m` are the read data from the three memories.
+/-- Single-cycle CPU circuit. `ir`, `c`, and `m` are the read words from the three memories.
+`spDown` supplies `sp - 1` as an input because `computer` also uses `sp - 1` as the stack memory
+read address. As a result, a single adder computes `sp - 1` for both circuits.
 
-The datapath computes all candidate values. For each register, a `select` over its candidates
-takes its select wires from the decoder for that column of `Sel.ofInstr`. Each `select` table
-matches the row order in `Sel`. In the fetch cycle (`phase = 0`), the final multiplexers hold the
-old registers, and both write enables are 0. A data write always stores `t`, so `dataWord` wires
-directly to `r.t` with no gates. -/
-def cpu (r : RegsB V) (ir c m : Bus V 16) : Circuit V (OutB V) := do
+The datapath computes the next-register candidates. For each register, a `select` multiplexer
+picks a candidate using select wires from the decoder for its column in `Sel.ofInstr`. Each
+`select` table follows the row order of `Sel`. In the fetch cycle (`phase = 0`), the final
+multiplexers keep the old registers, and both write enables are 0. Because a data write always
+stores `t`, `dataWord` wires directly to `r.t` with no gates. -/
+def cpu (r : RegsB V) (spDown : Bus V 8) (ir c m : Bus V 16) : Circuit V (OutB V) := do
   let zero ← const false
   let field := Bus.take 12 ir
   let (_, pc1) ← adder r.pc (← Bus.const 1) zero
   let (_, pcO) ← adder r.pc field zero
   let (_, spUp) ← adder r.sp (← Bus.const 1) zero
-  let (_, spDown) ← adder r.sp (← Bus.const (-1)) zero
   let res ← alu (Bus.take 3 ir) r.n r.t
   let tz ← Bus.isZero r.t
   let t ← select (← decoder Sel.t ir) fun
@@ -227,15 +229,15 @@ Two facts help `simp` close the cases:
 * In the branches of `Instr.ofOp`, the case hypothesis fixes bits 3 to 0 of `ir` (`hop`), but the
   ALU uses bits 2 to 0. `h3` rewrites bits 2 to 0 as the low bits of bits 3 to 0, so `simp`
   evaluates them.
-* `BitVec.sub_eq_add_neg` rewrites `sp - 1` to `sp + -1`, and `simp` normalizes `-1` to 255. This
-  matches the adder sum for `sp - 1`.
+* `hs` gives the value of the input `spDown` as `sp - 1`, the same value as in `cycle`.
 
 Two steps prepare the cases. First, `dsimp` unfolds `OutB.toOut` and `RegsB.toRegs`. As a result,
 `r.toRegs.t` becomes `t.toBitVec`, even inside the `Decidable` instance for the `if` in `jz`. If
 `simp` unfolds them instead, the `jz` case fails. Second, `simp only` unfolds `cpu` and `cycle`,
 and `Circuit.eval_bind` distributes `eval` over the `do` block. -/
-theorem eval_cpu (r : RegsB Bool) (ir c m : Bus Bool 16) :
-    (cpu r ir c m).eval.toOut = cycle r.toRegs ir.toBitVec c.toBitVec m.toBitVec := by
+theorem eval_cpu (r : RegsB Bool) (spDown : Bus Bool 8) (ir c m : Bus Bool 16)
+    (hs : spDown.toBitVec = r.sp.toBitVec - 1) :
+    (cpu r spDown ir c m).eval.toOut = cycle r.toRegs ir.toBitVec c.toBitVec m.toBitVec := by
   obtain ⟨pc, t, n, sp, x⟩ := r
   dsimp only [OutB.toOut, RegsB.toRegs]
   cases x
@@ -255,9 +257,9 @@ theorem eval_cpu (r : RegsB Bool) (ir c m : Bus Bool 16) :
       -- `hop` gives the value of those bits. The last case is reserved operation 15, where `hd`
       -- gives `nop` and `simp` does not need the operation bits.
       · have h3 : ir.toBitVec.setWidth 3 = (ir.toBitVec.setWidth 4).setWidth 3 := by simp
-        split at hd <;> rename_i hop <;> simp [hd, h3, hop, eval_decoder, Sel.ofInstr,
-          AluOp.ofCode, AluOp.unary, BitVec.sub_eq_add_neg]
+        split at hd <;> rename_i hop <;> simp [hd, h3, hop, hs, eval_decoder, Sel.ofInstr,
+          AluOp.ofCode, AluOp.unary]
       -- Kinds 1 to 4 (`jmp`, `jz`, `call`, `swa`) and reserved kinds 5 to 7: 5 cases.
-      all_goals simp [hd, eval_decoder, Sel.ofInstr, BitVec.sub_eq_add_neg]
+      all_goals simp [hd, hs, eval_decoder, Sel.ofInstr]
 
 end Hw

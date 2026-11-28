@@ -212,7 +212,8 @@ def take (m : Nat) (a : Bus α (k + m)) : Bus α m := ofFn m fun i => a[i.1]
 /-- The wires from bit `m` up. -/
 def drop (m : Nat) (a : Bus α (k + m)) : Bus α k := ofFn k fun i => a[m + i.1]
 
-/-- Concatenates `hi` above `lo` in the same bit order as `hi ++ lo` on `BitVec`. -/
+/-- Concatenates `hi` above `lo` in the same bit order as `hi ++ lo` on `BitVec`. Because no proof
+uses `append`, it has no law. -/
 def append (hi : Bus α k) (lo : Bus α m) : Bus α (k + m) :=
   ofFn (k + m) fun i => if h : i < m then lo[i.1] else hi[i.1 - m]
 
@@ -237,12 +238,6 @@ bit at index `m + i`. -/
     (drop m a).toBitVec = a.toBitVec.extractLsb' m k := by
   ext i h; simp [drop, show m + i < k + m by omega]
 
-/-- `append` evaluates to `++` on the bus values. The proof compares bit `i`, and
-`BitVec.getElem_append` rewrites bit `i` of `++`. -/
-@[simp] theorem toBitVec_append (hi : Bus Bool k) (lo : Bus Bool m) :
-    (append hi lo).toBitVec = hi.toBitVec ++ lo.toBitVec := by
-  ext i h; simp [append, BitVec.getElem_append]
-
 /-- `zeroExtend false` pads `a` with zeros in the high bits. Bit `i` comes from `a` when `i < m`
 and is 0 otherwise. The proof compares bit `i` and splits with `by_cases` on `i < m` versus
 `i ≥ m`. When `i ≥ m`, `BitVec.getLsbD_eq_decide_getElem` and `hm` show that bit `i` on the right
@@ -261,10 +256,9 @@ which states that bit `i` of `1` is 1 if and only if `i = 0`. -/
 /-! ## Examples -/
 
 /-- Wiring the fields of a 16-bit word needs no cast or proof. -/
-example (ir : Bus Bool 16) (op : Bus Bool 4) (pc : Bus Bool 12) :
+example (ir : Bus Bool 16) (pc : Bus Bool 12) :
     (take 3 (drop 12 ir)).toBitVec = (ir.toBitVec.extractLsb' 12 4).setWidth 3 ∧
       ir[15] = ir.toBitVec[15] ∧
-      (append op pc).toBitVec = op.toBitVec ++ pc.toBitVec ∧
       (zeroExtend false pc : Bus Bool 16).toBitVec = pc.toBitVec.setWidth 16 ∧
       (zeroExtend false (cons true nil) : Bus Bool 16).toBitVec = 1#16 := by
   simp
