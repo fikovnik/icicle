@@ -1,4 +1,5 @@
 import Isa
+import Isa.Ports
 
 /-! # The core language
 
@@ -26,35 +27,65 @@ abbrev Addr := BitVec 10
 inductive Port | ctl | mosi | sck
 deriving Repr, DecidableEq
 
-/-- The data address of each port. -/
+/-- The data address of each port, as the immediate field of `swa`. The values come from
+`Isa.Ports`. -/
 def Port.addr : Port → BitVec 12
-  | .ctl => 0x400 | .mosi => 0x401 | .sck => 0x402
+  | .ctl => Ports.ctlAddr.setWidth 12
+  | .mosi => Ports.mosiAddr.setWidth 12
+  | .sck => Ports.sckAddr.setWidth 12
 
+/-- Return the port at data address `a`, if one exists (the inverse of `Port.addr`). The language
+semantics does not use it. The compiler theorem and the test harness use it to identify machine
+port writes. -/
+def portAt (a : DAddr) : Option Port := [Port.ctl, .mosi, .sck].find? (·.addr.setWidth 16 = a)
+
+/-- An expression evaluates to a word. It reads memory and has no side effects. -/
 inductive Expr where
+  /-- The 15-bit constant `k`. Like the immediate field of `push`, its value is below `0x8000`. -/
   | lit (k : BitVec 15)
   | var (a : Addr)
+  /-- Read the word at address `i` modulo 1024 (bits 9 to 0 of `i`). -/
   | load (i : Expr)
-  /-- A unary `o` (`not`, `shr`) ignores `a`, and its code does not evaluate `a`. -/
+  /-- `o.eval a b`, for example `a - b` for `.sub`. A unary `o` (`not`, `shr`) uses only `b`, and
+  its code does not evaluate `a`. -/
   | op (o : AluOp) (a b : Expr)
   /-- `e + e`: the ALU has no left shift. -/
   | shl (e : Expr)
 deriving Repr
 
+/-- A statement. It can change the memory, and it can add port writes to the state. -/
 inductive Stmt where
   | skip
+  /-- Write the value of `e` to address `a`. -/
   | set (a : Addr) (e : Expr)
+  /-- Write the value of `e` to address `i` modulo 1024. `load i` reads the same address. -/
   | store (i e : Expr)
+  /-- Write the value of `e` to port `p`. This prepends the write to the port-write list and leaves
+  memory unchanged. No expression can read a port. -/
   | out (p : Port) (e : Expr)
   | seq (s t : Stmt)
+  /-- Run `s` if the value of `c` is not 0, else run `t`. -/
   | ite (c : Expr) (s t : Stmt)
+  /-- Run `s` `n` times (0 to 65535). `rep` evaluates `n` once before the first iteration, so a
+  write inside `s` does not change the iteration count. -/
   | rep (n : Expr) (s : Stmt)
+  /-- Run procedure `f` (`procs[f]`). Procedure `k` sees only earlier procedures: a call to
+  procedure `k` or any later procedure inside its body does nothing. A call to a nonexistent
+  procedure also does nothing. -/
   | call (f : Nat)
 deriving Repr
 
+/-- A program. Execution runs `setup` once and then an infinite sequence of frames. Each frame
+writes the input word to `key` and runs `loop`. -/
 structure Program where
+  /-- The procedures. `call f` runs `procs[f]`. A procedure has no parameters and no result. -/
   procs : List Stmt
+  /-- The statement that runs before the first frame. It starts with all memory words at 0 and no
+  port writes. -/
   setup : Stmt
+  /-- The address that receives the input word at the start of each frame. -/
   key : Addr
+  /-- The statement that runs on each frame after writing the input word to `key`. -/
   loop : Stmt
 deriving Repr
 

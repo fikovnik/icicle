@@ -10,7 +10,7 @@ uses an absolute address.
 
 The stack holds 255 words. `Expr.depth` and `Stmt.depth` compute the maximum number of
 words that a code block adds to the stack. `compile` returns an error if a program can need
-more. The proof is in `Compile/Correct.lean`, and the tests are in `Compile/Test.lean`.
+more. The proof is in `Compile/Correct.lean`, and the tests are in `test/CompileTest.lean`.
 -/
 
 namespace Compile
