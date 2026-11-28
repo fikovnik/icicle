@@ -1,5 +1,5 @@
 import Hw.Computer
-import Hw.Verilog
+import Verilog.Printer
 
 /-!
 # The machine
@@ -10,7 +10,7 @@ the register and port-register flip-flops, and the three memories.
 The file has three parts:
 
 * `computerFlat`: the `computer` circuit with one input bus and one output bus. The printer in
-  `Hw/Verilog.lean` emits it as the `computer` module.
+  `tools/Verilog/Printer.lean` emits it as the `computer` module.
 * `machine`: the Verilog text for module `machine`, with its flip-flops, memories, and `computer`
   instance. Its `always` block translates `Computer.tick` to Verilog.
 * `machineBench`: a test bench that drives an input stream onto port `x` before each clock edge.
@@ -74,8 +74,8 @@ exposes the four port registers. The module is independent of board pin assignme
   clears all words in `stk` and `ram` to 0.
 * `comb`: the combinational `computer` instance. It reads `x` directly from the input port.
 * `always` block: advances state on each clock edge, with one line per field of `Computer.tick`.
-  The two `if` lines implement `Port.tick`. All nonblocking assignments (`<=`) take effect
-  together on the edge, so each memory reads the word from before the edge.
+  The two `if` lines implement `put`. All nonblocking assignments (`<=`) take effect together on
+  the edge, so each memory reads the word from before the edge.
 
 `(* no_rw_check *)` tells `yosys` not to add collision logic for a read and write to the same
 address on one edge. That read data has no effect. Memories write only at the edge of an execute
@@ -114,12 +114,6 @@ endmodule
 /-- Pack the registers into one 53-bit value with the layout of port `regs`. This matches the
 `regs` bus in `computerFlat`. -/
 def Regs.flat (r : Regs) : BitVec 53 := BitVec.ofBool r.phase ++ r.sp ++ r.n ++ r.t ++ r.pc
-
-/-- Initial state of module `machine`: all registers, memory words, and port registers start at 0.
-The module leaves `ir`, `c`, and `m` uninitialized because the first cycle is a fetch cycle and
-does not use them. -/
-def Computer.start : Computer.State :=
-  ⟨⟨0, 0, 0, 0, false⟩, 0, 0, 0, fun _ => 0, fun _ => 0, fun _ => 0⟩
 
 /-- ROM hex file for `$readmemh`: 2048 lines starting from address 0, each holding one word as four
 hex digits. -/

@@ -79,9 +79,9 @@ def pcf : String :=
     s!"set_frequency CLK 100\nset_frequency clk {kHz.toFloat / 1000}\n"
 
 /-- Test bench for the `board` module with ROM file `hex`. `want` holds the bytes that the display
-must receive, each paired with its `dc` level. These come from `Demo.want`, which `Demo.lean`
-compares against the Lean model. Each entry in `presses` gives a button pin and an instruction
-count for one test step. Structure:
+must receive, each paired with its `dc` level. These come from `Demo.want`, which
+`test/DemoTest.lean` compares against the Lean model. Each entry in `presses` gives a button pin
+and an instruction count for one test step. Structure:
 
 * `CLK` toggles every 5 ns (100 MHz). All buttons start released at 1.
 * The recorder models the ILI9341 display: it samples `LCD_DC` only on the last bit of each byte.
