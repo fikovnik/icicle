@@ -18,18 +18,21 @@ and the listing of the test program. The expected value of each test vector come
 `Computer.tick Computer.fn`, with the input stream `inputs`. For the board, it writes the pin file,
 the ROM words and the listing of the program `Demo.board`, and the ROM words of the program
 `Demo.sim`. The test bench of the board runs `Demo.sim` with `Demo.presses`, and its expected bytes
-are the list `Demo.want`. The `#guard` of `test/DemoTest.lean` compares `Demo.want` with the run of
-`Demo.sim` on `Ports.step`. For Snake, it writes the ROM words and the listing of `Snake.board`,
-the ROM words of `Snake.sim`, and a second test bench of the board. Its expected bytes and its
-button presses come from the machine run `Snake.bench`. `make emit` runs this program in the
-root folder.
+are the list `Demo.want`. The `#guard` of `test/DemoTest.lean` compares `Demo.want` with the run
+of `Demo.sim` on `Harness.Mach.step`. For Snake, it writes the ROM words and the listing of
+`Snake.board`, the ROM words of `Snake.sim`, and a second test bench of the board. Its expected
+bytes and its button presses come from the machine run `Snake.bench`. `make emit` runs this
+program in the root folder.
 -/
 
 open Hw Asm
 
-/-- The program writes the files. BUT1 is pin 41, BUT2 is pin 42, LED1 is pin 40, and LED2 is
-pin 51. The test bench of the machine runs two clock edges for each instruction of the test
-program, and 4 more edges in the halt loop. The test bench of the board runs all the
+/-- The pin of the port `n` of the board, from `Board.pins`. -/
+def pin (n : String) : Nat := ((Board.pins.lookup n).map (·.1)).getD 0
+
+/-- The program writes the files. The pin file of the demo takes the pins of BUT1, BUT2, LED1, and
+LED2 from `Board.pins`. The test bench of the machine runs two clock edges for each instruction of
+the test program, and 4 more edges in the halt loop. The test bench of the board runs all the
 instructions of `Demo.presses`. -/
 def main : IO Unit := do
   let p ← IO.ofExcept testProgram
@@ -44,7 +47,7 @@ def main : IO Unit := do
   IO.FS.writeFile "build/alu_tb.v" (testbench "alu" aluFlat aluVectors)
   IO.FS.writeFile "build/demo.v" (verilog "demo" demo)
   IO.FS.writeFile "build/demo_tb.v" (testbench "demo" demo [0, 1, 2, 3])
-  IO.FS.writeFile "build/demo.pcf" (pcf [41, 42] [40, 51])
+  IO.FS.writeFile "build/demo.pcf" (pcf (.map pin ["BUT1", "BUT2"]) (.map pin ["LED1", "LED2"]))
   IO.FS.writeFile "build/computer.v" (verilog "computer" computerFlat)
   IO.FS.writeFile "build/machine.v" machine
   IO.FS.writeFile "build/machine_tb.v"

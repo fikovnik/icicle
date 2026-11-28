@@ -43,15 +43,15 @@ example : (alu (Bus.ofFn 3 fun _ => ()) (Bus.ofFn 16 fun _ => ())
 
 /-- The NAND gates of the CPU. Lean computes the number. -/
 example : (cpu ⟨Bus.ofFn 12 fun _ => (), Bus.ofFn 16 fun _ => (), Bus.ofFn 16 fun _ => (),
-    Bus.ofFn 8 fun _ => (), ()⟩ (Bus.ofFn 16 fun _ => ()) (Bus.ofFn 16 fun _ => ())
-    (Bus.ofFn 16 fun _ => ())).gateCount = 3354 := by
+    Bus.ofFn 8 fun _ => (), ()⟩ (Bus.ofFn 8 fun _ => ()) (Bus.ofFn 16 fun _ => ())
+    (Bus.ofFn 16 fun _ => ()) (Bus.ofFn 16 fun _ => ())).gateCount = 3258 := by
   decide +kernel
 
 /-- The NAND gates of the computer. Lean computes the number. -/
 example : (computer ⟨Bus.ofFn 12 fun _ => (), Bus.ofFn 16 fun _ => (), Bus.ofFn 16 fun _ => (),
     Bus.ofFn 8 fun _ => (), ()⟩ (fun _ => Bus.ofFn 16 fun _ => ()) (Bus.ofFn 16 fun _ => ())
     (Bus.ofFn 16 fun _ => ()) (Bus.ofFn 16 fun _ => ()) (Bus.ofFn 16 fun _ => ())).gateCount =
-    4132 := by
+    4036 := by
   decide +kernel
 
 /-! ## The ALU on concrete values -/

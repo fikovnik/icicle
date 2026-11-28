@@ -9,16 +9,16 @@ The CPU as a combinational circuit of NAND gates for one cycle. This file proves
 
 The circuit has two parts:
 
-* The data path computes all candidates for the next registers: `pc + 1`, `pc + o`, `sp + 1`,
-  `sp - 1`, the result of the ALU, and the fields of the instruction word. For each register, a
-  `select` selects one candidate.
+* The data path computes the candidates for the next registers: `pc + 1`, `pc + o`, `sp + 1`,
+  the result of the ALU, and the fields of the instruction word. The candidate `sp - 1` is an
+  input. For each register, a `select` selects one candidate.
 * The decoder drives the select wires. The table `Sel.ofInstr` gives the control signals of each
   instruction. The decoder is two `select` trees with constant leaves. Lean computes the
   constants from `decode` and `Sel.ofInstr`. Thus the instruction encodings exist only in
   `decode`, and a change of an encoding in `decode` also changes the decoder.
 
 The trees over the constant leaves have many NAND gates: each decoder has 30 bus multiplexers,
-and the four decoders have 1020 of the 3354 NAND gates. But `yosys` removes these gates by
+and the four decoders have 1020 of the 3258 NAND gates. But `yosys` removes these gates by
 constant propagation. On the FPGA, the four decoders take only 22 logic cells (`SB_LUT4`).
 
 The proof has three steps:
@@ -166,19 +166,20 @@ def OutB.toOut (o : OutB Bool) : Out :=
     if o.dataWe then some (o.dataAddr.toBitVec, o.dataWord.toBitVec) else none⟩
 
 /-- The CPU circuit for one cycle. `ir`, `c`, and `m` are the read data of the three memories.
+`spDown` is `sp - 1`. It is an input because the circuit `computer` also uses `sp - 1` as the
+read address of the stack memory. Thus one adder computes `sp - 1` for the two circuits.
 
 The data path computes the candidates. Then for each register, a `select` over the candidates
 gets its select wires from the decoder of its column of `Sel.ofInstr`. Each `select` table has
 the row order of the table of `Sel`. In the fetch cycle (`phase = 0`), the final multiplexers
 keep the old registers, and the two write enables are 0. The data word of a write is always `t`,
 thus `dataWord` is the bus `r.t`, with no gates. -/
-def cpu (r : RegsB V) (ir c m : Bus V 16) : Circuit V (OutB V) := do
+def cpu (r : RegsB V) (spDown : Bus V 8) (ir c m : Bus V 16) : Circuit V (OutB V) := do
   let zero ← const false
   let field := Bus.take 12 ir
   let (_, pc1) ← adder r.pc (← Bus.const 1) zero
   let (_, pcO) ← adder r.pc field zero
   let (_, spUp) ← adder r.sp (← Bus.const 1) zero
-  let (_, spDown) ← adder r.sp (← Bus.const (-1)) zero
   let res ← alu (Bus.take 3 ir) r.n r.t
   let tz ← Bus.isZero r.t
   let t ← select (← decoder Sel.t ir) fun
@@ -225,15 +226,15 @@ Two facts help `simp` in the cases:
 * In the branches of `Instr.ofOp`, the case gives bits 3 to 0 of `ir` (`hop`), but the ALU uses
   bits 2 to 0. `h3` rewrites bits 2 to 0 as the low bits of bits 3 to 0. Then `simp` computes
   them.
-* `BitVec.sub_eq_add_neg` rewrites `sp - 1` as `sp + -1`, and `simp` normalizes `-1` to 255: this
-  is the sum of the adder for `sp - 1`.
+* `hs` gives the value of the input `spDown`: `sp - 1`, the same value as in `cycle`.
 
 Two steps prepare the cases. `dsimp` unfolds `OutB.toOut` and `RegsB.toRegs`. Thus `r.toRegs.t`
 becomes `t.toBitVec`, also in the `Decidable` instance of the `if` of `jz`. If `simp` unfolds them
 instead, the case of `jz` fails. `simp only` unfolds `cpu` and `cycle`, and `Circuit.eval_bind`
 distributes `eval` over the `do` block. -/
-theorem eval_cpu (r : RegsB Bool) (ir c m : Bus Bool 16) :
-    (cpu r ir c m).eval.toOut = cycle r.toRegs ir.toBitVec c.toBitVec m.toBitVec := by
+theorem eval_cpu (r : RegsB Bool) (spDown : Bus Bool 8) (ir c m : Bus Bool 16)
+    (hs : spDown.toBitVec = r.sp.toBitVec - 1) :
+    (cpu r spDown ir c m).eval.toOut = cycle r.toRegs ir.toBitVec c.toBitVec m.toBitVec := by
   obtain ⟨pc, t, n, sp, x⟩ := r
   dsimp only [OutB.toOut, RegsB.toRegs]
   cases x
@@ -253,9 +254,9 @@ theorem eval_cpu (r : RegsB Bool) (ir c m : Bus Bool 16) :
       -- cases, `hop` gives the value of these bits. The last case is the reserved operation 15:
       -- `hd` gives `nop`, and `simp` does not need the bits.
       · have h3 : ir.toBitVec.setWidth 3 = (ir.toBitVec.setWidth 4).setWidth 3 := by simp
-        split at hd <;> rename_i hop <;> simp [hd, h3, hop, eval_decoder, Sel.ofInstr,
-          AluOp.ofCode, AluOp.unary, BitVec.sub_eq_add_neg]
+        split at hd <;> rename_i hop <;> simp [hd, h3, hop, hs, eval_decoder, Sel.ofInstr,
+          AluOp.ofCode, AluOp.unary]
       -- The kinds 1 to 4 (`jmp`, `jz`, `call`, `swa`), and the reserved kinds 5 to 7: 5 cases.
-      all_goals simp [hd, eval_decoder, Sel.ofInstr, BitVec.sub_eq_add_neg]
+      all_goals simp [hd, hs, eval_decoder, Sel.ofInstr]
 
 end Hw

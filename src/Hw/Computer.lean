@@ -17,7 +17,8 @@ The logic for the sizes and the ports has four parts:
 * A data write goes to the data memory only at an address below 1024: an AND gate of the write
   enable and the test of the address. A data write goes to the port register `i` only at the
   address `1024 + i`. In the execute cycle, the input register 3 loads the input word `x`.
-* An adder computes the read address `sp - 1` of the stack memory.
+* An adder computes `sp - 1`: the read address of the stack memory, and the input `spDown` of the
+  CPU.
 
 The read address of the ROM is bits 10 to 0 of `pc`: only wires, no gates.
 
@@ -46,13 +47,6 @@ structure PortB (V : Type) (a : Nat) where
 /-- The values of the port signals. The port does a write only if its write enable is 1. -/
 def PortB.toPort {a : Nat} (p : PortB Bool a) : Port a :=
   ⟨p.read.toBitVec, if p.we then some (p.addr.toBitVec, p.word.toBitVec) else none⟩
-
-/-- A bus with the bits of `x` as its wires. -/
-def Bus.ofBitVec {n : Nat} (x : BitVec n) : Bus Bool n := .ofFn n fun i => x[i]
-
-/-- The registers as buses of `Bool` values. `Computer.fn` gives them to the circuit. -/
-def RegsB.ofRegs (r : Regs) : RegsB Bool :=
-  ⟨.ofBitVec r.pc, .ofBitVec r.t, .ofBitVec r.n, .ofBitVec r.sp, r.phase⟩
 
 namespace Computer
 
@@ -84,7 +78,8 @@ def range (a : Bus V 16) : Circuit V (V × V) := do
 /-- The computer circuit for one cycle: the CPU, the logic for the sizes of the memories, and the
 four port registers `io`. `ir`, `c`, and `m` are the read data of the three memories, and `x` is
 the word of the input pins. The stack memory writes `n` at the address `sp`, and it reads at the
-address `sp - 1`. The data memory reads at bits 9 to 0 of `t`.
+address `sp - 1`. The CPU also gets `sp - 1` from the same adder. The data memory reads at bits 9
+to 0 of `t`.
 
 The CPU reads the data memory, the port register that bits 1 and 0 of `t` select (a `select`),
 or 0. A data write goes to the data memory, or to the port register `i` if bits 1 and 0 of the
@@ -96,8 +91,8 @@ def computer (r : RegsB V) (io : BitVec 2 → Bus V 16) (x ir c m : Bus V 16) :
   let (ramT, ioT) ← range r.t
   let p ← select (Bus.take 2 r.t) fun i => pure (io i)
   let m ← Bus.mux2 ramT m (← Bus.mux2 ioT p (← Bus.const 0))
-  let o ← cpu r ir c m
-  let (_, sp1) ← adder r.sp (← Bus.const (-1)) zero
+  let (_, spDown) ← adder r.sp (← Bus.const (-1)) zero
+  let o ← cpu r spDown ir c m
   let (ramA, ioA) ← range o.dataAddr
   let ioWe ← and2 o.dataWe ioA
   let wr (i : BitVec 2) : Circuit V (Bus V 16) := do
@@ -110,14 +105,17 @@ def computer (r : RegsB V) (io : BitVec 2 → Bus V 16) (x ir c m : Bus V 16) :
   return {
     next := o.next
     rom := Bus.take 11 r.pc
-    stk := ⟨sp1, o.stackWe, r.sp, r.n⟩
+    stk := ⟨spDown, o.stackWe, r.sp, r.n⟩
     ram := ⟨Bus.take 10 r.t, ← and2 o.dataWe ramA, Bus.take 10 o.dataAddr, o.dataWord⟩
     io := fun | 0 => p0 | 1 => p1 | 2 => p2 | 3 => p3 }
 
-/-- The circuit as a function on values. `Computer.tick Computer.fn` is the gate-level computer. -/
+/-- The circuit as a function on values. `Computer.tick Computer.fn` is the gate-level computer.
+`bus w` is the evaluation of the circuit `Bus.const w`: the bus with the bits of `w` as its
+wires. -/
 def Computer.fn (r : Regs) (io : BitVec 2 → Word) (x ir c m : Word) : Computer.Out :=
-  (computer (.ofRegs r) (fun i => .ofBitVec (io i)) (.ofBitVec x) (.ofBitVec ir) (.ofBitVec c)
-    (.ofBitVec m)).eval.toOut
+  let bus {n : Nat} (w : BitVec n) : Bus Bool n := (Bus.const w).eval
+  (computer ⟨bus r.pc, bus r.t, bus r.n, bus r.sp, r.phase⟩ (fun i => bus (io i)) (bus x) (bus ir)
+    (bus c) (bus m)).eval.toOut
 
 /-! ## The circuit computes the model -/
 
@@ -137,15 +135,17 @@ The proof has five steps:
 
 1. `simp only` distributes `eval` over the `do` block. `eval_range` gives the two tests of each
    address.
-2. `M` is the data word after the limit tests, and `o` is the output of the CPU. `eval_cpu` gives
-   `h`: the values of `o` are `Hw.cycle` on `M`.
+2. `M` is the data word after the limit tests, and `S` is the sum of the adder. `hs` states that
+   `S` is `sp - 1`: `BitVec.sub_eq_add_neg` rewrites `sp - 1` as `sp + -1`, the sum of the adder.
+   `o` is the output of the CPU. `eval_cpu` with `hs` gives `h`: the values of `o` are `Hw.cycle`
+   on `M`.
 3. `hm`: the read of the model, `Computer.data` with the read word `m`, is the read of the
    circuit. `by_cases` gives one goal for each branch of `data`. Without this case split, the two
    `if` of each side have different `Decidable` instances, and `simp` does not close the goal.
 4. `rw` unfolds `Computer.cycle` and rewrites it in terms of `o`. `cases` gives one goal for each
    value of `dataWe`, because `Option.bind` in the model reduces only on a known value. Then
-   `simp` normalizes the two sides with the `eval` lemmas of the parts. `BitVec.sub_eq_add_neg`
-   rewrites `sp - 1` as `sp + -1`, the sum of the adder. Only the port registers stay open.
+   `simp` normalizes the two sides with the `eval` lemmas of the parts. `hs` gives the read
+   address of the stack memory. Only the port registers stay open.
 5. The port registers are a function of the index `i`. `funext` and `match` give one goal for each
    of the four registers. If `dataWe` is 0, the write of the model is `none`, and `put.eq_2` keeps
    the words. If `dataWe` is 1, `put_ite` rewrites the write of the model as an `if`. In the
@@ -158,8 +158,10 @@ theorem eval_computer (r : RegsB Bool) (io : BitVec 2 → Bus Bool 16) (x ir c m
   simp only [computer, Circuit.eval_bind, Circuit.eval_pure, eval_range]
   -- Step 2.
   generalize hM : (Bus.mux2 _ m _).eval = M
-  have h := eval_cpu r ir c M
-  generalize (cpu r ir c M).eval = o at h ⊢
+  generalize hS : (adder r.sp _ _).eval.snd = S
+  have hs : S.toBitVec = r.sp.toBitVec - 1 := by simp [← hS, BitVec.sub_eq_add_neg]
+  have h := eval_cpu r S ir c M hs
+  generalize (cpu r S ir c M).eval = o at h ⊢
   -- Step 3. One goal for each branch of `data`.
   have hm : Computer.data (fun _ => m.toBitVec) (fun i => (io i).toBitVec) r.toRegs.t =
       M.toBitVec := by
@@ -174,8 +176,8 @@ theorem eval_computer (r : RegsB Bool) (io : BitVec 2 → Bus Bool 16) (x ir c m
       · simp [h1, h2]
   -- Step 4. One goal for each value of `dataWe`. After `simp`, only the port registers stay open.
   rw [Computer.cycle, hm, ← h]
-  cases hw : o.dataWe <;> simp [hw, Computer.OutB.toOut, PortB.toPort, OutB.toOut, RegsB.toRegs,
-    BitVec.sub_eq_add_neg]
+  cases hw : o.dataWe <;> simp [hw, hs, Computer.OutB.toOut, PortB.toPort, OutB.toOut,
+    RegsB.toRegs]
   -- Step 5. One goal for each of the four port registers.
   -- No data write: `put none` keeps the words of the port registers.
   case false =>
@@ -188,18 +190,15 @@ theorem eval_computer (r : RegsB Bool) (io : BitVec 2 → Bus Bool 16) (x ir c m
 
 /-! ## The computer runs the ISA -/
 
-/-- The value of `Bus.ofBitVec x` is `x`. The proof uses extensionality on each bit `i`, the same
-as the proof of `Bus.eval_const`. -/
-theorem Bus.toBitVec_ofBitVec {n : Nat} (x : BitVec n) : (Bus.ofBitVec x).toBitVec = x := by
-  ext i; simp [Bus.ofBitVec]
-
-/-- The circuit as a function on values is the model `Computer.cycle`. `eval_computer` gives the
-model on the values of the buses. The value of each bus `Bus.ofBitVec x` is `x`
-(`Bus.toBitVec_ofBitVec`), also for the port registers. Thus `simp` closes the goal. -/
+/-- The circuit as a function on values is the model `Computer.cycle`. `dsimp only` unfolds
+`Computer.fn` and the local function `bus`. `eval_computer` gives the model on the values of the
+buses. The value of each bus `(Bus.const w).eval` is `w` (`Bus.eval_const`), also for the port
+registers. Thus `simp` closes the goal. -/
 theorem Computer.fn_eq : Computer.fn = Computer.cycle := by
   funext r io x ir c m
-  rw [Computer.fn, eval_computer]
-  simp [RegsB.ofRegs, RegsB.toRegs, Bus.toBitVec_ofBitVec]
+  dsimp only [Computer.fn]
+  rw [eval_computer]
+  simp [RegsB.toRegs]
 
 /-- From the start of a fetch cycle (`hp`), `2 * k` clock edges of the computer with the circuit
 and the pin stream `x` execute `k` instructions of the ISA with ports, if the stack premise
