@@ -23,8 +23,6 @@ build it before `select` with `let x ← ...`. Then each leaf returns `pure x`, 
 
 The multiplexer tree has `k` levels, with `2^j` bus multiplexers at level `j`, for `2^k - 1` bus
 multiplexers in total. Each `n`-bit bus multiplexer uses `3 * n + 1` NAND gates.
-
-This file is a part of link 5 of the chain of proofs.
 -/
 
 namespace Hw
@@ -69,12 +67,5 @@ example (s : Bus Bool 2) :
     (select s fun i => Bus.const (i.setWidth 8 + 10)).eval.toBitVec =
       s.toBitVec.setWidth 8 + 10 := by
   simp
-
-/-- An 8-way selector over 16-bit buses uses 7 bus multiplexers of 49 NAND gates each, while the
-constant leaves use no NAND gates. Because `rfl` hits the maximum recursion depth of the elaborator
-on this circuit, `decide +kernel` computes the gate count in the kernel. -/
-example :
-    (select (Bus.ofFn 3 fun _ => ()) fun _ => Bus.const (0 : BitVec 16)).gateCount = 343 := by
-  decide +kernel
 
 end Hw

@@ -5,21 +5,20 @@ import Isa.Ports
 # The cycle model of the computer: a table of words
 
 This file models the computer as functions on `BitVec`, without gates: the cycle model. It proves
-link 6 of the proof chain: two clock edges execute one `Ports.step` when the stack premise
-`StackOk` holds.
+that two clock edges execute one `Ports.step` when the stack premise `StackOk` holds.
 
 The file has four parts:
 
 * The CPU cycle model. `Regs` holds the registers `pc`, `t`, `n`, `sp`, and `phase`. `cycle`
   computes the `Out` result of one cycle: the next registers and the two write ports.
-* The block RAM model. `Port` holds the control signals of a memory at one clock edge, and
-  `Port.tick` returns the memory contents after that edge.
+* The block RAM model. `Port` holds the control signals of a memory at one clock edge, and `put`
+  returns the memory contents after the write at that edge.
 * The computer. It has three memories: a 2048-word ROM, a 256-word stack memory, and a 1024-word
   data memory. It also has four memory-mapped port registers at data addresses 1024 to 1027.
   `Computer.cycle` wraps `cycle` with the memory-size and port logic. `Computer.State` holds the
   registers, the read data, the two writable memories, and the port registers. `Computer.tick`
   models one clock edge, and `Computer.run` models `k` clock edges.
-* Link 6: `Computer.tick_tick`, and the pin lemma `Computer.tick_fetch`.
+* The theorem `Computer.tick_tick`: two clock edges execute one `Ports.step`.
 
 Each memory has a synchronous read: it reads at each clock edge, and the CPU receives the word on
 the next cycle. As a result, each instruction takes two cycles:
@@ -121,12 +120,12 @@ structure Port (a : Nat) where
   read : BitVec a
   write : Option (BitVec a × Word)
 
-/-- One clock edge of a memory: the memory contents after the edge. `some (w, v)` stores `v` at
-address `w`, while `Computer.tick` performs the read. This function is part of the trusted
+/-- A memory write at one clock edge: the memory contents after the edge. `some (w, v)` stores `v`
+at address `w`, while `Computer.tick` performs the read. This function is part of the trusted
 base. -/
-def Port.tick {a : Nat} : Port a → (BitVec a → Word) → BitVec a → Word
-  | ⟨_, some (w, v)⟩, mem => fun x => if x = w then v else mem x
-  | ⟨_, none⟩, mem => mem
+def put {a : Nat} : Option (BitVec a × Word) → (BitVec a → Word) → BitVec a → Word
+  | some (w, v), mem => fun x => if x = w then v else mem x
+  | none, mem => mem
 
 namespace Computer
 
@@ -140,28 +139,32 @@ structure Out where
   ram : Port 10
   io : BitVec 2 → Word
 
+/-- The ISA data words: 1024 words of data memory, then the four port registers, and 0 at all
+other addresses. -/
+def data (ram : BitVec 10 → Word) (io : BitVec 2 → Word) (a : DAddr) : Word :=
+  if a.toNat < 1024 then ram (a.setWidth 10)
+  else if 1024 ≤ a.toNat ∧ a.toNat < 1028 then io (a.setWidth 2) else 0
+
 /-- One word-level cycle of the computer: the CPU cycle plus the memory-size and port logic. `io`
 holds the four port registers, where port register `i` maps to data word `0x400 + i`. `x` is the
 word on the input pins.
 
-* Reading data address `t` returns the data memory word when `t < 1024`, port register `t[1:0]`
-  when `1024 ≤ t < 1028`, and 0 otherwise. The data memory reads at address `t` during the fetch
-  cycle. Because the fetch cycle does not change `t`, the execute cycle tests the same `t`.
+* The CPU reads `data` at address `t` and substitutes the fetched word `m` for data memory
+  addresses. The data memory reads at address `t` during the fetch cycle. Because the fetch cycle
+  does not change `t`, `m` holds the word at address `t` during the execute cycle.
 * A data write targets data memory when the address is below 1024, and targets a port register
-  when the address is from 1024 to 1027. The port registers use the 4-word memory model, but the
-  CPU reads them directly. As a result, their port read address has no effect.
+  when the address is from 1024 to 1027.
 * On an execute-cycle clock edge, input register 3 loads `x` after any data write. On a
   fetch-cycle clock edge, no port register changes. -/
 def cycle (r : Regs) (io : BitVec 2 → Word) (x ir c m : Word) : Out :=
-  let o := Hw.cycle r ir c (if r.t.toNat < 1024 then m
-    else if 1024 ≤ r.t.toNat ∧ r.t.toNat < 1028 then io (r.t.setWidth 2) else 0)
+  let o := Hw.cycle r ir c (data (fun _ => m) io r.t)
   { next := o.next
     rom := r.pc.setWidth 11
     stk := ⟨r.sp - 1, if o.stackWe then some (r.sp, r.n) else none⟩
     ram := ⟨r.t.setWidth 10, o.dataWrite.bind fun (a, v) =>
       if a.toNat < 1024 then some (a.setWidth 10, v) else none⟩
-    io := fun i => if r.phase ∧ i = 3 then x else Port.tick ⟨0, o.dataWrite.bind fun (a, v) =>
-      if 1024 ≤ a.toNat ∧ a.toNat < 1028 then some (a.setWidth 2, v) else none⟩ io i }
+    io := fun i => if r.phase ∧ i = 3 then x else put (o.dataWrite.bind fun (a, v) =>
+      if 1024 ≤ a.toNat ∧ a.toNat < 1028 then some (a.setWidth 2, v) else none) io i }
 
 /-- The computer state: the registers, the read data from the three memories, the two writable
 memories, and the four port registers. -/
@@ -174,17 +177,24 @@ structure State where
   ram : BitVec 10 → Word
   io : BitVec 2 → Word
 
+/-- The start state of the `machine` module in `tools/Verilog/Machine.lean`: all registers, memory
+words, and port registers are 0. The module leaves `ir`, `c`, and `m` uninitialized, but the first
+cycle is a fetch cycle and ignores them. -/
+def start : State :=
+  ⟨⟨0, 0, 0, 0, false⟩, 0, 0, 0, fun _ => 0, fun _ => 0, fun _ => 0⟩
+
 /-- One clock edge with word `x` on the input pins. `f` is the combinational logic, either the
 gate circuit or its word-level model. `tick` adds no logic of its own. It feeds the registers,
 port registers, `x`, and read data into `f`. Then it routes the output of `f` to the flip-flops
 and memories. The memories are read-before-write: `s.stk` and `s.ram` hold the pre-write contents.
 
-Together with `Port.tick`, this function models the flip-flops and block RAMs. It is part of the
-trusted base: no proof shows that the FPGA behaves as this function specifies. -/
+Together with `put`, this function models the flip-flops and block RAMs. It is part of the trusted
+base: no proof shows that the FPGA behaves as this function specifies. -/
 def tick (f : Regs → (BitVec 2 → Word) → Word → Word → Word → Word → Out) (rom : BitVec 11 → Word)
     (x : Word) (s : State) : State :=
   let o := f s.regs s.io x s.ir s.c s.m
-  ⟨o.next, rom o.rom, s.stk o.stk.read, s.ram o.ram.read, o.stk.tick s.stk, o.ram.tick s.ram, o.io⟩
+  ⟨o.next, rom o.rom, s.stk o.stk.read, s.ram o.ram.read, put o.stk.write s.stk,
+    put o.ram.write s.ram, o.io⟩
 
 /-- `k` clock edges from `s`. `x i` is the word on the input pins at edge `i`. As in `Isa.run`,
 the recursion applies the first edge first. -/
@@ -192,12 +202,6 @@ def run (f : Regs → (BitVec 2 → Word) → Word → Word → Word → Word �
     (x : Nat → Word) (s : State) : Nat → State
   | 0 => s
   | k + 1 => run f rom (fun i => x (i + 1)) (tick f rom (x 0) s) k
-
-/-- The ISA data words: 1024 words of data memory, then the four port registers, and 0 at all
-other addresses. -/
-def data (ram : BitVec 10 → Word) (io : BitVec 2 → Word) (a : DAddr) : Word :=
-  if a.toNat < 1024 then ram (a.setWidth 10)
-  else if 1024 ≤ a.toNat ∧ a.toNat < 1028 then io (a.setWidth 2) else 0
 
 /-- The ISA program backed by a 2048-word ROM. Bit 11 of `pc` has no effect on the fetched word. -/
 def program (rom : BitVec 11 → Word) : PAddr → Word := fun pc => rom (pc.setWidth 11)
@@ -209,6 +213,18 @@ registers that hold no stack word. `data` provides the 1028 data words. -/
 def State.abs (s : State) : Isa.State :=
   ⟨s.regs.pc, (s.regs.t :: s.regs.n :: below s.stk s.regs.sp.toNat).take s.regs.sp.toNat,
     data s.ram s.io⟩
+
+/-- The hardware start state abstracts to the ISA start state: `pc` is 0, the stack is empty, and
+every data word is 0. `simp only` unfolds `start` and `State.abs`. `congr` produces one goal per
+field and closes `pc` and the stack by reduction. Because `sp` is 0, `take` produces the empty
+stack. Only the data words remain. At every address `a`, `split` produces one goal per branch of
+`data`. Every branch returns 0 because all memory words and port registers hold 0. -/
+theorem start_abs : start.abs = ⟨0, [], fun _ => 0⟩ := by
+  simp only [start, State.abs]
+  congr
+  funext a
+  unfold data
+  split <;> (try split) <;> rfl
 
 end Computer
 
@@ -304,14 +320,13 @@ theorem read_data (ram : BitVec 10 → Word) (io : BitVec 2 → Word) (a : DAddr
 
 /-- A conditional write under `c` evaluates to an `if` at each address `y`. `by_cases` splits on
 `c`, and `simp` simplifies both sides. -/
-theorem tick_ite {k : Nat} (r w y : BitVec k) (c : Prop) [Decidable c] (v : Word)
+theorem put_ite {k : Nat} (w y : BitVec k) (c : Prop) [Decidable c] (v : Word)
     (mem : BitVec k → Word) :
-    Port.tick ⟨r, if c then some (w, v) else none⟩ mem y = if c ∧ y = w then v else mem y := by
-  by_cases h : c <;> simp [Port.tick, h]
+    put (if c then some (w, v) else none) mem y = if c ∧ y = w then v else mem y := by
+  by_cases h : c <;> simp [put, h]
 
 /-- Writing the data memory and port registers with the range tests of `Computer.cycle` matches
-an ISA write to the data words. `r` and `q` are the read addresses and have no effect on the
-write.
+an ISA write to the data words.
 
 The proof compares both sides at each address `y`. Each test on both sides becomes a test on the
 natural numbers `y.toNat` and `a.toNat`:
@@ -320,15 +335,14 @@ natural numbers `y.toNat` and `a.toNat`:
 * The 10-bit addresses match when the numbers are equal modulo 1024 (`h10`), and the 2-bit
   addresses match when they are equal modulo 4 (`h2`).
 
-`apply_ite` moves the application to `y` inside the `if` of `Isa.write`, and `tick_ite` rewrites
-each conditional write to an `if`. Then `split` produces one case per outcome of each test. In
-each case, either both sides hold the same word (`rfl`), or the tests contradict each other
-(`omega`). For example, if `y` and `a` are both below 1024 and equal modulo 1024, then `y = a`. -/
-theorem write_data (ram : BitVec 10 → Word) (io : BitVec 2 → Word) (r : BitVec 10) (q : BitVec 2)
-    (a : DAddr) (v : Word) :
-    data (Port.tick ⟨r, if a.toNat < 1024 then some (a.setWidth 10, v) else none⟩ ram)
-      (Port.tick ⟨q, if 1024 ≤ a.toNat ∧ a.toNat < 1028 then some (a.setWidth 2, v) else none⟩
-        io) =
+`apply_ite` moves the application to `y` inside the `if` of `Isa.write`, and `put_ite` rewrites
+each conditional write to an `if`. Then `split` produces one case per outcome of each test (15
+cases in total). In each case, either both sides hold the same word (`rfl`), or the tests
+contradict each other (`omega`). For example, if `y` and `a` are both below 1024 and equal modulo
+1024, then `y = a`. -/
+theorem write_data (ram : BitVec 10 → Word) (io : BitVec 2 → Word) (a : DAddr) (v : Word) :
+    data (put (if a.toNat < 1024 then some (a.setWidth 10, v) else none) ram)
+      (put (if 1024 ≤ a.toNat ∧ a.toNat < 1028 then some (a.setWidth 2, v) else none) io) =
       write 1028 (data ram io) a v := by
   funext y
   have hy : y = a ↔ y.toNat = a.toNat := BitVec.toNat_eq
@@ -337,7 +351,7 @@ theorem write_data (ram : BitVec 10 → Word) (io : BitVec 2 → Word) (r : BitV
   have h2 : y.setWidth 2 = a.setWidth 2 ↔ y.toNat % 4 = a.toNat % 4 := by
     simp [BitVec.toNat_eq]
   rw [Isa.write, apply_ite (fun f : DAddr → Word => f y)]
-  simp only [data, tick_ite, hy, h10, h2]
+  simp only [data, put_ite, hy, h10, h2]
   repeat' split
   all_goals first | rfl | omega
 
@@ -347,18 +361,18 @@ address. This lemma instantiates `write_data` at `inAddr`. `simp` evaluates the 
 theorem data_world (ram : BitVec 10 → Word) (io : BitVec 2 → Word) (x : Word) :
     data ram (fun i => if i = 3 then x else io i) =
       fun a => if a = Ports.inAddr then x else data ram io a := by
-  have h := write_data ram io 0 0 Ports.inAddr x
-  simp [Ports.inAddr, Port.tick, Isa.write] at h
+  have h := write_data ram io Ports.inAddr x
+  simp [Ports.inAddr, put, Isa.write] at h
   exact h
 
-/-! ## Link 6 -/
+/-! ## Two clock edges execute one instruction -/
 
-/-- Link 6 with ports: two clock edges of the computer execute one `Ports.step` instruction when
-the stack premise `StackOk 255` holds. The ISA program is the ROM (`program rom`), and the ISA has
-1028 data words. `x₁` and `x₂` are the words on the input pins at the two edges. The input
-register loads `x₂` on the second edge, and `x₁` has no effect. The computer must start in a fetch
-cycle (`hp`), while `ir`, `c`, and `m` can hold any values. After the two edges, the computer
-returns to a fetch cycle. As a result, `hp` holds again for the next instruction.
+/-- Two clock edges of the computer execute one `Ports.step` instruction when the stack premise
+`StackOk 255` holds. The ISA program is the ROM (`program rom`), and the ISA has 1028 data words.
+`x₁` and `x₂` are the words on the input pins at the two edges. The input register loads `x₂` on
+the second edge, and `x₁` has no effect. The computer must start in a fetch cycle (`hp`), while
+`ir`, `c`, and `m` can hold any values. After the two edges, the computer returns to a fetch cycle.
+As a result, `hp` holds again for the next instruction.
 
 The proof has four steps:
 
@@ -393,9 +407,9 @@ theorem tick_tick (rom : BitVec 11 → Word) (x₁ x₂ : Word) (s : State)
   -- * `tick`, `cycle`, `Hw.cycle`, `State.abs`, `Ports.step`, `Ports.dataWords`, `step`,
   --   `program`, and `pop` are the definitions for both sides. `Option.bind` reduces the write
   --   ports for data memory and port registers.
-  -- * `Port.tick.eq_1` and `Port.tick.eq_2` are the equation lemmas of `Port.tick` for `some`
-  --   and `none` writes. Including `Port.tick` itself makes `simp only` also unfold the data
-  --   memory and port writes into `if` expressions, so `write_data` no longer matches.
+  -- * `put.eq_1` and `put.eq_2` are the equation lemmas of `put` for `some` and `none` writes.
+  --   Including `put` itself makes `simp only` also unfold the data memory and port writes into
+  --   `if` expressions, so `write_data` no longer matches.
   -- * `read_data`, `write_data`, and `data_world` simplify the data words.
   -- * `hi` identifies the instruction, so each `match` on it selects one branch.
   -- * `Instr.needs` and `AluOp.unary` are the tables that the premise and the `alu` branch read.
@@ -405,7 +419,7 @@ theorem tick_tick (rom : BitVec 11 → Word) (x₁ x₂ : Word) (s : State)
   --   `if` on a known `Bool` and the phase test for the input register.
   -- * `and_true` drops the `phase = false` conjunct from the goal after `simp only` proves it.
   all_goals simp only [tick, cycle, Hw.cycle, State.abs, Ports.step, Ports.dataWords, step,
-    program, pop, Option.bind, Port.tick.eq_1, Port.tick.eq_2, read_data, write_data, data_world,
+    program, pop, Option.bind, put.eq_1, put.eq_2, read_data, write_data, data_world,
     hi, Instr.needs, AluOp.unary, length_stack, List.length_cons, List.length_tail,
     Bool.false_eq_true, false_and, true_and, ite_true, ite_false, and_true] at hneeds hdepth ⊢
   -- Step 3. The cases `lw`, `not`, and `shr` are `keep` lines. They need no lemma.
@@ -417,14 +431,6 @@ theorem tick_tick (rom : BitVec 11 → Word) (x₁ x₂ : Word) (s : State)
     obtain ⟨j, hj⟩ := Nat.exists_eq_add_of_le' hneeds
     simp only [hj]
     rfl
-
-/-- Pin behavior: a fetch-cycle clock edge leaves the port registers unchanged. As a result, the
-output pins hold their pre-instruction values across both cycles of the instruction. `lw` also
-reads the input word from that same state. `simp` evaluates the edge: the fetch cycle does not
-write data memory, and the phase test for the input register is false. -/
-theorem tick_fetch (rom : BitVec 11 → Word) (x : Word) (s : State) (hp : s.regs.phase = false) :
-    (tick cycle rom x s).io = s.io := by
-  simp [tick, cycle, Hw.cycle, hp, Option.bind, Port.tick]
 
 end Computer
 

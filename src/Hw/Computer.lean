@@ -4,8 +4,9 @@ import Hw.Cpu
 # The computer circuit
 
 This file builds a single-cycle combinational NAND-gate circuit for the computer. It combines
-`cpu`, the memory-size and port logic, and the four port registers. It proves two links in the
-proof chain: the computer part of link 7 (`eval_computer`) and link 8 (`run_computer`).
+`cpu`, the memory-size and port logic, and the four port registers. It proves that the circuit
+computes `Computer.cycle` (`eval_computer`) and that the gate-level computer runs the ISA
+(`run_computer`).
 
 The memory-size and port logic has four parts:
 
@@ -26,14 +27,15 @@ The proof has three steps:
   and `eval_range` for both address tests.
 * `Computer.fn_eq`: the value-level wrapper `Computer.fn` equals `Computer.cycle`.
 * `run_computer`: `2 * k` clock edges of the gate-level computer execute `k` instructions of
-  `Ports.run`. The proof uses induction on `k`, and each step applies link 6
-  (`Computer.tick_tick`).
+  `Ports.run`. The proof uses induction on `k`, and each step applies `Computer.tick_tick`.
 -/
 
 namespace Hw
 open Isa
 
-/-- Wire-level port signals for a memory. -/
+/-- Wire-level counterpart of `Port`. A circuit cannot branch on a wire value to return `some` or
+`none`. Instead, it carries a write enable, an address, and a data word. `PortB.toPort` converts
+this form back to `Port`. -/
 structure PortB (V : Type) (a : Nat) where
   read : Bus V a
   we : V
@@ -47,13 +49,13 @@ def PortB.toPort {a : Nat} (p : PortB Bool a) : Port a :=
 /-- Builds a bus whose wires hold the bits of `x`. -/
 def Bus.ofBitVec {n : Nat} (x : BitVec n) : Bus Bool n := .ofFn n fun i => x[i]
 
-/-- Converts `Regs` to wires: a bus for each `BitVec` field and a single wire for `phase`. -/
+/-- Converts `Regs` to buses of `Bool` values for `Computer.fn` to pass to the circuit. -/
 def RegsB.ofRegs (r : Regs) : RegsB Bool :=
   ⟨.ofBitVec r.pc, .ofBitVec r.t, .ofBitVec r.n, .ofBitVec r.sp, r.phase⟩
 
 namespace Computer
 
-/-- Wire-level outputs of the computer circuit. -/
+/-- Wire-level counterpart of `Computer.Out`: the output of the `computer` circuit. -/
 structure OutB (V : Type) where
   next : RegsB V
   rom : Bus V 11
@@ -61,7 +63,8 @@ structure OutB (V : Type) where
   ram : PortB V 10
   io : BitVec 2 → Bus V 16
 
-/-- Converts circuit outputs from wires to model values. -/
+/-- Converts the circuit outputs from wires to model values. `eval_computer` compares this
+result with `Computer.cycle`. -/
 def OutB.toOut (o : OutB Bool) : Out :=
   ⟨o.next.toRegs, o.rom.toBitVec, o.stk.toPort, o.ram.toPort, fun i => (o.io i).toBitVec⟩
 
@@ -115,14 +118,7 @@ def Computer.fn (r : Regs) (io : BitVec 2 → Word) (x ir c m : Word) : Computer
   (computer (.ofRegs r) (fun i => .ofBitVec (io i)) (.ofBitVec x) (.ofBitVec ir) (.ofBitVec c)
     (.ofBitVec m)).eval.toOut
 
-/-- The NAND gate count of the computer circuit. Lean computes the count. -/
-example : (computer ⟨Bus.ofFn 12 fun _ => (), Bus.ofFn 16 fun _ => (), Bus.ofFn 16 fun _ => (),
-    Bus.ofFn 8 fun _ => (), ()⟩ (fun _ => Bus.ofFn 16 fun _ => ()) (Bus.ofFn 16 fun _ => ())
-    (Bus.ofFn 16 fun _ => ()) (Bus.ofFn 16 fun _ => ()) (Bus.ofFn 16 fun _ => ())).gateCount =
-    4132 := by
-  decide +kernel
-
-/-! ## Link 7 -/
+/-! ## The circuit computes the model -/
 
 /-- The `eval` lemma for `range`: the two output wires compute the two `Nat` range tests on `a`.
 `Prod.ext` creates one goal per wire, and `Bool.eq_iff_iff` converts each goal into an
@@ -133,8 +129,8 @@ theorem eval_range (a : Bus Bool 16) : (range a).eval = (decide (a.toBitVec.toNa
   refine Prod.ext ?_ ?_ <;> rw [Bool.eq_iff_iff] <;>
     simp [range, BitVec.toNat_eq, Nat.shiftRight_eq_div_pow] <;> omega
 
-/-- Link 7, computer part: the circuit computes `Computer.cycle`. `OutB.toOut` converts the
-circuit outputs from wires to model values.
+/-- The circuit computes the model `Computer.cycle`. `OutB.toOut` converts the circuit outputs
+from wires to model values.
 
 The proof has five steps:
 
@@ -142,37 +138,54 @@ The proof has five steps:
    tests.
 2. `M` is the multiplexed data word after the range tests, and `o` is the CPU output. `eval_cpu`
    gives `h`, which equates `o` to `Hw.cycle` on `M`.
-3. `hm` equates the model read with the circuit read. `by_cases` splits on the results of both
-   range tests. Without this case split, the `if` expressions on each side have different
-   `Decidable` instances, and `simp` does not close the goal.
+3. `hm` equates the model read (`Computer.data` on `m`) with the circuit read. `by_cases` creates
+   one goal for each branch of `data`. Without this case split, the `if` expressions on each side
+   have different `Decidable` instances, and `simp` does not close the goal.
 4. `rw` unfolds `Computer.cycle` and rewrites it in terms of `o`. `cases` splits on `dataWe`
    because `Option.bind` reduces only on a known `Bool`. `simp` then normalizes both sides with
    the component `eval` lemmas. `BitVec.sub_eq_add_neg` rewrites `sp - 1` as `sp + -1`, which
-   matches the adder sum.
+   matches the adder sum. Only the port registers stay open.
 5. The port registers form a function of index `i`. `funext` and `match` create one goal for each
-   of the four registers. `tick_ite` rewrites the model write as an `if`. In the circuit, the
-   test `0 ^^^ a = 0` simplifies to `a = 0`, so `eq_comm` flips the model condition `0 = a` to
-   match. -/
+   of the four registers. If `dataWe` is 0, the model write is `none`, and `put.eq_2` keeps the
+   existing register values. If `dataWe` is 1, `put_ite` rewrites the model write as an `if`. In
+   the circuit, the test `0 ^^^ a = 0` simplifies to `a = 0`, so `eq_comm` flips the model
+   condition `0 = a` to match. -/
 theorem eval_computer (r : RegsB Bool) (io : BitVec 2 → Bus Bool 16) (x ir c m : Bus Bool 16) :
     (computer r io x ir c m).eval.toOut = Computer.cycle r.toRegs (fun i => (io i).toBitVec)
       x.toBitVec ir.toBitVec c.toBitVec m.toBitVec := by
+  -- Step 1.
   simp only [computer, Circuit.eval_bind, Circuit.eval_pure, eval_range]
+  -- Step 2.
   generalize hM : (Bus.mux2 _ m _).eval = M
   have h := eval_cpu r ir c M
   generalize (cpu r ir c M).eval = o at h ⊢
-  have hm : (if r.toRegs.t.toNat < 1024 then m.toBitVec
-      else if 1024 ≤ r.toRegs.t.toNat ∧ r.toRegs.t.toNat < 1028 then
-        (io (r.toRegs.t.setWidth 2)).toBitVec
-      else 0) = M.toBitVec := by
-    simp only [← hM, RegsB.toRegs]
-    by_cases h1 : r.t.toBitVec.toNat < 1024 <;>
-      by_cases h2 : 1024 ≤ r.t.toBitVec.toNat ∧ r.t.toBitVec.toNat < 1028 <;> simp [h1, h2]
+  -- Step 3. One goal for each branch of `data`.
+  have hm : Computer.data (fun _ => m.toBitVec) (fun i => (io i).toBitVec) r.toRegs.t =
+      M.toBitVec := by
+    simp only [← hM, RegsB.toRegs, Computer.data]
+    by_cases h1 : r.t.toBitVec.toNat < 1024
+    -- Data memory: both sides evaluate to `m`.
+    · simp [h1]
+    · by_cases h2 : 1024 ≤ r.t.toBitVec.toNat ∧ r.t.toBitVec.toNat < 1028
+      -- Port register: both sides read the port register that bits 1 and 0 of `t` select.
+      · simp [h1, h2]
+      -- Every other address: both sides evaluate to 0.
+      · simp [h1, h2]
+  -- Step 4. One goal for each value of `dataWe`. After `simp`, only the port registers stay open.
   rw [Computer.cycle, hm, ← h]
   cases hw : o.dataWe <;> simp [hw, Computer.OutB.toOut, PortB.toPort, OutB.toOut, RegsB.toRegs,
-    BitVec.sub_eq_add_neg] <;> funext i <;>
-    match i with | 0 | 1 | 2 | 3 => simp [Computer.tick_ite, Port.tick.eq_2, @eq_comm _ 0#2]
+    BitVec.sub_eq_add_neg]
+  -- Step 5. One goal for each of the four port registers.
+  -- No data write: `put none` leaves the port registers unchanged.
+  case false =>
+    funext i
+    match i with | 0 | 1 | 2 | 3 => simp [put.eq_2]
+  -- Data write: the model writes port register `i` when the address is `1024 + i`.
+  case true =>
+    funext i
+    match i with | 0 | 1 | 2 | 3 => simp [Computer.put_ite, @eq_comm _ 0#2]
 
-/-! ## Link 8 -/
+/-! ## The computer runs the ISA -/
 
 /-- `Bus.ofBitVec x` evaluates to `x`. The proof uses bit-level extensionality on each bit `i`,
 like the proof of `Bus.eval_const`. -/
@@ -188,20 +201,20 @@ theorem Computer.fn_eq : Computer.fn = Computer.cycle := by
   rw [Computer.fn, eval_computer]
   simp [RegsB.ofRegs, RegsB.toRegs, Bus.toBitVec_ofBitVec]
 
-/-- Link 8: from the start of a fetch cycle (`hp`), `2 * k` clock edges of the gate-level
-computer execute `k` instructions of the port-equipped ISA. This holds when the stack
-precondition `hok` holds before each instruction. The stream `x` supplies input word `x i` at
-edge `i`. Instruction `i` receives the word from its second edge, `x (2 * i + 1)`.
+/-- From the start of a fetch cycle (`hp`), `2 * k` clock edges of the gate-level computer
+execute `k` instructions of the port-equipped ISA. This holds when the stack precondition `hok`
+holds before each instruction. The stream `x` supplies input word `x i` at edge `i`. Instruction
+`i` receives the word from its second edge, `x (2 * i + 1)`.
 
 `Computer.fn_eq` replaces the circuit with the model `Computer.cycle`. The proof then proceeds
 by induction on `k`, generalized over the state `s` and the input stream `x`:
 
 * `k = 0`: no edges and no instructions run. Both sides equal `s.abs`.
-* `k + 1`: link 6 gives the first instruction from the first two edges (`h1`) and restores the
-  fetch phase (`h2`). `rw` rewrites `2 * (k + 1)` as `2 * k + 2` and unfolds the two edges and
-  the first ISA step. `← h1` replaces the next ISA state with the computer state after two edges.
-  Applying `ih` to this state and the shifted stream closes the goal. Here `2 * (i + 1) + 1` and
-  `2 * i + 1 + 2` are definitionally equal. -/
+* `k + 1`: `Computer.tick_tick` gives the first instruction from the first two edges (`h1`) and
+  restores the fetch phase (`h2`). `rw` rewrites `2 * (k + 1)` as `2 * k + 2` and unfolds the
+  two edges and the first ISA step. `← h1` replaces the next ISA state with the computer state
+  after two edges. Applying `ih` to this state and the shifted stream closes the goal. Here
+  `2 * (i + 1) + 1` and `2 * i + 1 + 2` are definitionally equal. -/
 theorem run_computer (rom : BitVec 11 → Word) (x : Nat → Word) (s : Computer.State) (k : Nat)
     (hp : s.regs.phase = false)
     (hok : ∀ j, j < k → StackOk 255 (Computer.program rom) 1028

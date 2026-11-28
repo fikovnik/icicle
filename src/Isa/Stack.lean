@@ -22,8 +22,6 @@ This file has three parts:
 
 This file defines no per-instruction lemmas. Because `step` is a function, Lean evaluates one
 instruction on a stack of known shape directly. The `example` at the end shows this.
-
-This file supplies the premise for link 6 in the proof chain.
 -/
 
 namespace Isa

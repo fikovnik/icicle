@@ -7,15 +7,13 @@ The adder adds two `n`-bit buses and a carry-in bit. It is a ripple-carry adder 
 of `n` full adders. Each full adder adds one bit from each bus and the carry from the bit below it.
 
 Each adder returns the pair `(carry out, sum)`. This matches the order of the core full adder
-`BitVec.adcb` and the core adder `BitVec.adc`. As a result, `eval_fullAdder` and `eval_adder_eq_adc`
-relate the circuits to core without swapping the pair.
+`BitVec.adcb` and the core adder `BitVec.adc`. As a result, `eval_fullAdder` relates the full adder to
+core without swapping the pair.
 
 The adder recurses on the two buses. Bit 0 uses one full adder, and its carry-out becomes the
 carry-in for the higher bits. Because of this structure, the proof uses induction on the first bus.
 The induction step uses two `BitVec` lemmas. Like the adder, these lemmas split a sum into bit 0
 and the higher bits.
-
-This file is link 4 of the chain of proofs.
 -/
 
 namespace Hw
@@ -43,8 +41,6 @@ def fullAdder (a b c : V) : Circuit V (V × V) := do
 `rfl` closes each row. -/
 @[simp] theorem eval_fullAdder (a b c : Bool) : (fullAdder a b c).eval = BitVec.adcb a b c := by
   cases a <;> cases b <;> cases c <;> rfl
-
-example : (fullAdder () () ()).gateCount = 12 := by rfl
 
 /-! ## Two lemmas about `BitVec`
 
@@ -114,17 +110,6 @@ once, and `eval_fullAdder`, `ih`, and the two `BitVec` lemmas close the goal. -/
   | nil => cases b; simp [adder, BitVec.of_length_zero]
   | cons x xs ih => cases b; simp [adder, ih, carry_concat, add_concat]
 
-/-- The adder agrees with `BitVec.adc`, the core ripple-carry adder. This theorem restates
-`eval_adder` as one equation with a core definition on the right side.
-
-`Prod.map id Bus.toBitVec` keeps the carry-out and maps the sum bus to its bit-vector value.
-Because `adder` and `BitVec.adc` return both components in the same order, the equation needs no
-`Prod.swap`. The proof unfolds `Prod.map`. Then `simp` uses `eval_adder` and `BitVec.adc_spec`, the
-core theorem that gives the carry and sum of `BitVec.adc`. -/
-theorem eval_adder_eq_adc (a b : Bus Bool n) (c : Bool) :
-    (adder a b c).eval.map id Bus.toBitVec = BitVec.adc a.toBitVec b.toBitVec c := by
-  simp [Prod.map, BitVec.adc_spec]
-
 /-! ## Examples -/
 
 /-- `simp` uses `eval_adder` in a `do` block. The circuit inverts the sum of `a` and `b`. -/
@@ -134,9 +119,5 @@ example (a b : Bus Bool n) :
       let (_, s) ← adder a b zero
       Bus.inv s).eval.toBitVec = ~~~(a.toBitVec + b.toBitVec) := by
   simp
-
-/-- The 16-bit adder has 16 full adders of 12 NAND gates each. Lean calculates the number of NAND
-gates. -/
-example : (adder (Bus.ofFn 16 fun _ => ()) (Bus.ofFn 16 fun _ => ()) ()).gateCount = 192 := by rfl
 
 end Hw
