@@ -1,4 +1,4 @@
-import Asm
+import Sw.Asm
 
 /-!
 # The tests of the assembler

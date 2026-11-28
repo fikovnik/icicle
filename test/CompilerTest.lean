@@ -1,4 +1,4 @@
-import Compile
+import Sw.Compiler
 import Harness
 
 /-! # The tests of the compiler
@@ -6,7 +6,7 @@ import Harness
 Two small tests: the port writes of a procedure on the source and on the machine (`Harness.check`),
 and the limit of 255 stack words. The tests of the language and of Snake run larger programs. -/
 
-namespace Compile.Test
+namespace Compiler.Test
 open Isa CoreLang
 
 /-- The variable that holds the byte. -/
@@ -35,4 +35,4 @@ def deep (n : Nat) : Expr := Nat.repeat (fun e => .op .add (.lit 1) e) n (.lit 0
   | .error e => e == "the program can need more than 255 stack words"
   | .ok _ => false)
 
-end Compile.Test
+end Compiler.Test

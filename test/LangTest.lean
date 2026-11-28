@@ -1,7 +1,7 @@
-import Lang.Parser
+import Sw.LangParser
 import Library
 import Harness
-import CoreLang.Print
+import Sw.CoreLangPrint
 
 /-! # The tests of the language
 

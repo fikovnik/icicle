@@ -150,7 +150,7 @@ the fallback. -/
 def foodRun : Except String (List Nat × Nat × Nat) := do
   let p ← Lang.parse (Lang.library 1 1 0) (game { board with shift := 0 } ++ foodText)
   let P ← Lang.lower p
-  let m := Mach.run (← Harness.rom P) (Compile.loopAddr P) 0 10000000 {}
+  let m := Mach.run (← Harness.rom P) (Compiler.loopAddr P) 0 10000000 {}
   let word (x : String) (i : Nat) : Except String Nat :=
     return (m.mem.getD ((← addr p x) + i) 0).toNat
   return (← (List.range board.cols).mapM (word "cols"), ← word "bad" 0, ← word "only" 0)

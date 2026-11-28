@@ -1,47 +1,36 @@
 name = "icicle"
 version = "0.1.0"
-defaultTargets = ["Isa", "Hw", "Asm", "CoreLang", "Compile", "Lang", "App", "Verilog", "emit"]
+defaultTargets = ["Isa", "Hw", "Sw", "Main", "App", "Verilog", "emit"]
 testDriver = "Test"
 
 [leanOptions]
 autoImplicit = false
 relaxedAutoImplicit = false
 
-# `Isa.*` matches the root `Isa` and all its submodules, for example `Isa.Stack`.
+# `Isa` is the ISA and the port words. Its roots are `src/Isa.lean` and `src/IsaPorts.lean`.
 [[lean_lib]]
 name = "Isa"
 srcDir = "src"
-globs = ["Isa.*"]
+roots = ["Isa", "IsaPorts"]
 
-# `Hw.*` matches the root `Hw` and all its submodules, for example `Hw.Gates`.
+# `Hw.+` matches each submodule of `Hw`: the circuits and the computer. `Hw` has no root file.
 [[lean_lib]]
 name = "Hw"
 srcDir = "src"
-globs = ["Hw.*"]
+globs = ["Hw.+"]
 
-# `Asm` is the assembler. Its root is `src/Asm.lean`.
+# `Sw.+` matches each submodule of `Sw`: the assembler, the languages, and the compiler with its
+# proof. `Sw` has no root file.
 [[lean_lib]]
-name = "Asm"
+name = "Sw"
 srcDir = "src"
+globs = ["Sw.+"]
 
-# `CoreLang.*` matches the core language: the root `CoreLang` with the syntax and the semantics,
-# and the printer `CoreLang.Print`.
+# `Main` is the end-to-end theorem. Its root is `src/Main.lean`.
 [[lean_lib]]
-name = "CoreLang"
+name = "Main"
 srcDir = "src"
-globs = ["CoreLang.*"]
-
-# `Compile.*` matches the root `Compile` and all its submodules, for example `Compile.Correct`.
-[[lean_lib]]
-name = "Compile"
-srcDir = "src"
-globs = ["Compile.*"]
-
-# `Lang.*` matches the language: the root `Lang` and all its submodules, for example `Lang.Parser`.
-[[lean_lib]]
-name = "Lang"
-srcDir = "src"
-globs = ["Lang.*"]
+roots = ["Main"]
 
 # `App` has the programs for the board: the test program `Demo`, the game `Snake`, and the
 # library `Library` of the language. Each root is a file in `app/`.
@@ -62,7 +51,7 @@ globs = ["Verilog.+"]
 [[lean_lib]]
 name = "Test"
 srcDir = "test"
-roots = ["Harness", "Bench", "Measure", "IsaTest", "HwTest", "AsmTest", "DemoTest", "CompileTest",
+roots = ["Harness", "Bench", "Measure", "IsaTest", "HwTest", "AsmTest", "DemoTest", "CompilerTest",
   "LangTest", "SnakeTest"]
 
 # The program `emit` writes the Verilog files to `build/`. Its root is `tools/Emit.lean`.

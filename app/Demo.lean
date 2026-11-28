@@ -1,6 +1,5 @@
-import Asm
-import Isa.Ports
-import Isa.Stack
+import Sw.Asm
+import IsaPorts
 import Verilog.Board
 
 /-!
@@ -17,7 +16,7 @@ The program tests the display and the buttons:
    rectangle. Then the frame waits 20 ms. `BUT1`, `BUT2`, and LED2 are unused.
 
 The computer has no serial transmitter: the program bit-bangs each bit through the port words of
-`Isa/Ports.lean`. The display samples `mosi` at each rising edge of `sck`, bit 7 first. It samples
+`IsaPorts.lean`. The display samples `mosi` at each rising edge of `sck`, bit 7 first. It samples
 `dc` with the last bit of a byte: 0 is a command, and 1 is data. `cs` stays 0. A pixel takes 147
 instructions, thus at 25 MHz the black screen takes 0.9 s, and a move takes 14 ms.
 

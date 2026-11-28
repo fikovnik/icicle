@@ -1,14 +1,14 @@
-import Compile
-import Lang.Parser
+import Sw.Compiler
+import Sw.LangParser
 import Library
 import Verilog.Board
 
 /-! # Snake
 
 The game is source text in the language. `Lang.parse` parses it after the library, `Lang.lower`
-lowers it to the core language, and `Compile.compile` compiles the result to the ROM program. The
-text is a function of a configuration: the board and the tests run the same game on screens of
-different sizes.
+lowers it to the core language, and `Compiler.compile` compiles the result to the ROM program.
+The text is a function of a configuration: the board and the tests run the same game on screens
+of different sizes.
 
 The game has no end state. If the snake fills each free cell, `place_food` finds no free cell and
 puts the food on a wall or on the snake.
@@ -188,6 +188,6 @@ def program (c : Config) : Except String Lang.Program :=
 def core (c : Config) : Except String CoreLang.Program := program c >>= Lang.lower
 
 /-- The program for the ROM. -/
-def rom (c : Config) : Except String Asm.Program := core c >>= Compile.compile
+def rom (c : Config) : Except String Asm.Program := core c >>= Compiler.compile
 
 end Snake

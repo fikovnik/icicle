@@ -12,6 +12,20 @@ LED, and the stack premise of each state.
 namespace Demo
 open Isa Asm
 
+structure Pins where
+  sck : Bool
+  mosi : Bool
+  dc : Bool
+  cs : Bool
+  led1 : Bool
+  led2 : Bool
+deriving Repr, DecidableEq
+
+/-- The output pins of a state: the only bits of the output words that the world reads. -/
+def pins (s : State) : Pins :=
+  ⟨(s.ram Ports.sckAddr)[0], (s.ram Ports.mosiAddr)[7], (s.ram Ports.ctlAddr)[0],
+    (s.ram Ports.ctlAddr)[1], (s.ram Ports.ctlAddr)[2], (s.ram Ports.ctlAddr)[3]⟩
+
 /-- The same state, with the data words 0 to 7 and the four port words in an association list.
 Each other data word is 0, and the program does not use it. `Ports.step` wraps the RAM in one more
 closure for each instruction, and a read goes through all of them. Without `flat`, this file takes
@@ -29,15 +43,15 @@ instance {d rom n s} : Decidable (StackOk d rom n s) := inferInstanceAs (Decidab
 state: the pins, and whether the stack premise of `Hw.run_computer` holds for the next instruction.
 The ROM is a precomputed array, because `Program.rom` encodes all the code for each word: without
 the array, this file takes 20 s. -/
-def trace (p : Program) (xs : List Word) : List (Ports.Pins × Bool) :=
+def trace (p : Program) (xs : List Word) : List (Pins × Bool) :=
   let a := Array.ofFn (n := 2048) fun i => p.rom (.ofNat 11 i)
   let rom := fun pc : PAddr => a.getD (pc.toNat % 2048) 0
   let ss := xs.scanl (fun s x => flat (Ports.step rom x s)) ⟨0, [], fun _ => 0⟩
-  ss.map fun s => (Ports.pins s, decide (StackOk 255 rom 1028 s))
+  ss.map fun s => (pins s, decide (StackOk 255 rom 1028 s))
 
 /-- The bits that the display samples from the pins `ps`: `dc` and `mosi` at each rising edge of
 `sck`. The test is stricter than the display: `dc` must not change in a byte. -/
-def edges (ps : List Ports.Pins) : List (Bool × Bool) :=
+def edges (ps : List Pins) : List (Bool × Bool) :=
   (ps.zip ps.tail).filterMap fun (p, q) => if !p.sck && q.sck then some (q.dc, q.mosi) else none
 
 /-- The bits of the bytes `bs`, bit 7 first, each with the `dc` level of its byte. -/

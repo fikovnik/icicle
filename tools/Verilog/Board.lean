@@ -46,9 +46,10 @@ def pins : List (String × Nat × String) := [
   samples the inverted pin, thus 1 is pressed, and the initial value 0 is released.
 * `m`: the module `machine`. The input word has the buttons in the bits 0 to 5: `BUT1`, `BUT2`, UP,
   RIGHT, DOWN, and LEFT.
-* The `assign` lines repeat the bit mapping of `Ports.pins`, and no proof connects the two. `io`
-  has the port register `i` in the bits `16 * i` to `16 * i + 15`. Only `bench` checks the lines,
-  and it does not check LED2. -/
+* The `assign` lines repeat the bit mapping of `pins` in `test/DemoTest.lean`, and no proof
+  connects the two.
+  `io` has the port register `i` in the bits `16 * i` to `16 * i + 15`. Only `bench` checks the
+  lines, and it does not check LED2. -/
 def top : String :=
   s!"module board #(parameter ROM = \"build/board.hex\")
     ({", ".intercalate (pins.map fun (n, _, d) => s!"{d} {n}")});
