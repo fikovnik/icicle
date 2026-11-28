@@ -1,7 +1,7 @@
 import Hw
 import Asm
 import Demo
-import Snake.Test
+import Snake
 
 /-!
 # Emit
@@ -16,7 +16,7 @@ the ROM words and the listing of the program `Demo.board`, and the ROM words of 
 are the list `Demo.want`. The `#guard` of `Demo.lean` compares `Demo.want` with the run of
 `Demo.sim` on `Ports.step`. For Snake, it writes the ROM words and the listing of `Snake.board`,
 the ROM words of `Snake.sim`, and a second test bench of the board. Its expected bytes and its
-button presses come from the machine run `Snake.Test.bench`. `make emit` runs this program in the
+button presses come from the machine run `Snake.bench`. `make emit` runs this program in the
 root folder.
 -/
 
@@ -128,7 +128,7 @@ def main : IO Unit := do
   let s ← IO.ofExcept (Demo.program Demo.sim)
   let snake ← IO.ofExcept (Snake.rom Snake.board)
   let snakeSim ← IO.ofExcept (Snake.rom Snake.sim)
-  let (want, presses) ← IO.ofExcept Snake.Test.bench
+  let (want, presses) ← IO.ofExcept Snake.bench
   let ps := Demo.presses.map fun (pin, _, n) => (pin, n)
   IO.FS.createDirAll "build"
   IO.FS.writeFile "build/alu.v" (verilog "alu" aluFlat)
