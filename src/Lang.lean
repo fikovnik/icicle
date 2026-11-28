@@ -1,198 +1,215 @@
-import Isa
+import CoreLang
 
-/-! The core of the source language: the syntax and the semantics.
+/-! # The language
 
-A variable has a name, a type, and a size in words. A variable with one word is a scalar. A variable
-with more words is an array. Each variable is statically allocated: it lives for the whole run, and
-the program has exactly one instance of it. Thus the parameters and the local variables of a
-function are also program variables, and the parser gives each of them a unique name.
+The language extends the core language (`CoreLang.lean`) with names, operators, `for`, and
+functions with parameters and a result. It has no semantics of its own: `lower` translates a program
+to the core language, and this translation defines the semantics. The parser (`Lang/Parser.lean`)
+builds a `Program` of this file from a text.
 
-An expression does not change the store. A call is a statement.
-
-The semantics is a single small-step function, `step`. It has three outcomes: `ok`, `trap` for an
-out-of-bounds index, and `wrong` for an operation on a value of the wrong type. -/
+* A name denotes a constant, a variable, a port, or a function. Each variable is statically
+  allocated: the parameters and the local variables of a function also have dedicated RAM addresses.
+  Thus a function cannot call itself, and it sees only the functions before it.
+* A call writes the arguments to the parameters in order, and then runs the function. In the body of
+  `f`, the name `f` denotes the result variable. After the declaration of `f`, the value `f` is the
+  result of the last call.
+* An expression without variables is a compile-time constant word. A constant, the size of an array,
+  a factor of `*`, and the right operand of `<<` and `>>` must be such an expression.
+* `setup()` and `loop(key)` are functions. The program runs `setup()` once, and then `loop(key)` for
+  each frame with the input word as `key`.
+-/
 
 namespace Lang
 open Isa (Word)
+open CoreLang (Addr)
 
-abbrev Name := String
-
-inductive Ty where
-  | u16 | bool | unit
-deriving DecidableEq, Repr
-
-inductive Val where
-  | u16 (w : Word) | bool (b : Bool) | unit
-deriving DecidableEq, Repr
-
-def Val.ty : Val → Ty
-  | .u16 _ => .u16 | .bool _ => .bool | .unit => .unit
-
-/-- The initial value of each word of a variable. Its machine encoding is the word 0. -/
-def Ty.zero : Ty → Val
-  | .u16 => .u16 0 | .bool => .bool false | .unit => .unit
-
-inductive Op1 where
-  | not | shl (k : Nat) | shr (k : Nat)
-deriving DecidableEq, Repr
-
-inductive Op2 where
-  | add | sub | and | or | eq | lt
-deriving DecidableEq, Repr
+/-- The binary operators. A comparison, `&&`, and `||` give 0 or 1. -/
+inductive Op | add | sub | mul | and | or | shl | shr | eq | ne | lt | gt | le | ge | land | lor
+deriving Repr
 
 inductive Expr where
-  | lit (v : Val)
-  | var (x : Name)
-  | idx (x : Name) (i : Expr)
-  | op1 (o : Op1) (e : Expr)
-  | op2 (o : Op2) (e₁ e₂ : Expr)
-  | ite (c t e : Expr)
-deriving Repr
+  | num (w : Word)
+  | var (x : String)
+  | idx (a : String) (i : Expr)
+  /-- `!e`: 1 if `e` is 0, else 0. -/
+  | not (e : Expr)
+  /-- `~e`: bitwise complement. -/
+  | compl (e : Expr)
+  | bin (o : Op) (a b : Expr)
+deriving Repr, Inhabited
 
 inductive Stmt where
-  | skip
-  | set (x : Name) (e : Expr)
-  | setIdx (x : Name) (i e : Expr)
-  | seq (s₁ s₂ : Stmt)
-  | ite (c : Expr) (t e : Stmt)
-  | while (c : Expr) (s : Stmt)
-  /-- `x = f(args)`. -/
-  | call (x : Name) (f : Name) (args : List Expr)
-  /-- `x` gets the input word. -/
-  | input (x : Name)
-deriving Repr
+  /-- A new local variable and its initializer. The name is in scope until the end of the block. -/
+  | var (x : String) (e : Expr)
+  /-- A write to the place `p`: a variable, a port, or a word of an array. -/
+  | set (p e : Expr)
+  | ite (c : Expr) (t e : List Stmt)
+  /-- `i = 0`, then `n` times: the body and `i = i + 1`. The loop evaluates `n` once. -/
+  | for (i : String) (n : Expr) (body : List Stmt)
+  | call (f : String) (args : List Expr)
+deriving Repr, Inhabited
 
-structure Var where
-  name : Name
-  ty : Ty
-  size : Nat
-deriving Repr
+inductive Decl where
+  | const (x : String) (e : Expr)
+  /-- A global variable of `n` words, and the initial values of its first words. -/
+  | var (x : String) (n : Expr) (init : List Expr)
+  | fn (f : String) (params : List String) (body : List Stmt)
+deriving Repr, Inhabited
 
-/-- A function writes its arguments to `params`, runs `body`, and returns the value of `result`. -/
-structure Fn where
-  name : Name
-  params : List Name
-  body : Stmt
-  result : Expr
-  ret : Ty
-deriving Repr
+abbrev Program := List Decl
 
-structure Program where
-  vars : List Var
-  fns : List Fn
-  main : Stmt
-deriving Repr
+/-! ## Expressions -/
 
-/-- The typing context: the type and the size in words of each variable. -/
-abbrev Ctx := Name → Option (Ty × Nat)
+/-- The word `w`. `lit` has 15 bits, thus a word of `0x8000` or more becomes the bitwise complement
+of a literal. -/
+def num (w : Word) : CoreLang.Expr :=
+  if w.msb then .op .not (.lit 0) (.lit ((~~~w).setWidth 15)) else .lit (w.setWidth 15)
 
-def Program.ctx (P : Program) : Ctx :=
-  fun x => (P.vars.find? (·.name == x)).map fun v => (v.ty, v.size)
+/-- `e` is closed: it reads no variable. -/
+def closed : CoreLang.Expr → Bool
+  | .lit _ => true
+  | .op _ a b => closed a && closed b
+  | .shl e => closed e
+  | _ => false
 
-/-! ## The semantics -/
+/-- The value of a closed expression. The semantics of the core language evaluates it. -/
+def value (e : CoreLang.Expr) : Except String Word :=
+  if closed e then pure (e.eval fun _ => 0) else throw "expected a constant"
 
-inductive Res (α : Type) where
-  | ok (a : α)
-  /-- The index is out of bounds. -/
-  | trap
-  /-- A type error at run time. -/
-  | wrong
-deriving Repr
+/-- Constant folding: a closed expression becomes one literal. -/
+def fold (e : CoreLang.Expr) : CoreLang.Expr := match value e with | .ok w => num w | .error _ => e
 
-instance : Monad Res where
-  pure := .ok
-  bind r f := match r with
-    | .ok a => f a
-    | .trap => .trap
-    | .wrong => .wrong
+/-- 1 if `e` is not 0, else 0. A comparison gives 0 or 1 already. -/
+def bool (e : CoreLang.Expr) : CoreLang.Expr :=
+  match e with | .op .eq _ _ | .op .ltu _ _ => e | _ => .op .ltu (.lit 0) e
 
-def Op1.eval : Op1 → Val → Res Val
-  | .not, .bool b => .ok (.bool !b)
-  | .shl k, .u16 w => .ok (.u16 (w <<< k))
-  | .shr k, .u16 w => .ok (.u16 (w >>> k))
-  | _, _ => .wrong
+/-- 1 if `e` is 0, else 0. -/
+def isZero (e : CoreLang.Expr) : CoreLang.Expr := .op .eq e (.lit 0)
 
-def Op2.eval : Op2 → Val → Val → Res Val
-  | .add, .u16 a, .u16 b => .ok (.u16 (a + b))
-  | .sub, .u16 a, .u16 b => .ok (.u16 (a - b))
-  | .and, .u16 a, .u16 b => .ok (.u16 (a &&& b))
-  | .or,  .u16 a, .u16 b => .ok (.u16 (a ||| b))
-  | .eq,  .u16 a, .u16 b => .ok (.bool (a == b))
-  | .lt,  .u16 a, .u16 b => .ok (.bool (a < b))
-  | _, _, _ => .wrong
+/-- The core language form of `a o b`. The core language has only `==` and `<` (unsigned). `<<` and
+`>>` become `k` one-bit shifts. -/
+def Op.lower : Op → CoreLang.Expr → CoreLang.Expr → Except String CoreLang.Expr
+  | .add, a, b => pure (.op .add a b)
+  | .sub, a, b => pure (.op .sub a b)
+  | .and, a, b => pure (.op .and a b)
+  | .or, a, b => pure (.op .or a b)
+  | .mul, a, b => return num ((← value a) * (← value b))
+  | .shl, a, k => return (← value k).toNat.repeat .shl a
+  | .shr, a, k => return (← value k).toNat.repeat (.op .shr (.lit 0)) a
+  | .eq, a, b => pure (.op .eq a b)
+  | .ne, a, b => pure (isZero (.op .eq a b))
+  | .lt, a, b => pure (.op .ltu a b)
+  | .gt, a, b => pure (.op .ltu b a)
+  | .le, a, b => pure (isZero (.op .ltu b a))
+  | .ge, a, b => pure (isZero (.op .ltu a b))
+  | .land, a, b => pure (.op .and (bool a) (bool b))
+  | .lor, a, b => pure (.op .or (bool a) (bool b))
 
-/-- The store: the word `i` of the variable `x`. A scalar has only the word 0. -/
-abbrev Store := Name → Nat → Val
+/-- The binding of a name. A variable has the address of its first word. A function has its
+procedure index, the addresses of its parameters, and the address of its result. -/
+inductive Sym where
+  | val (w : Word)
+  | var (a : Addr)
+  | port (p : CoreLang.Port)
+  | fn (k : Nat) (params : List Addr) (r : Addr)
 
-def Store.set (σ : Store) (x : Name) (i : Nat) (v : Val) : Store :=
-  fun y j => if y = x ∧ j = i then v else σ y j
+/-- The bindings in scope, newest first. A new name shadows an older name. -/
+abbrev Scope := List (String × Sym)
 
-/-- The value of an expression. Subexpressions evaluate from left to right. -/
-def Expr.eval (Γ : Ctx) (σ : Store) : Expr → Res Val
-  | .lit v => .ok v
-  | .var x => .ok (σ x 0)
-  | .idx x i => do
-    let .u16 w ← i.eval Γ σ | .wrong
-    let some (_, n) := Γ x | .wrong
-    if w.toNat < n then .ok (σ x w.toNat) else .trap
-  | .op1 o e => do o.eval (← e.eval Γ σ)
-  | .op2 o e₁ e₂ => do o.eval (← e₁.eval Γ σ) (← e₂.eval Γ σ)
-  | .ite c t e => do
-    let .bool b ← c.eval Γ σ | .wrong
-    if b then t.eval Γ σ else e.eval Γ σ
+def find (sc : Scope) (x : String) : Except String Sym :=
+  match sc.lookup x with
+  | some s => pure s
+  | none => throw s!"'{x}' is not declared before this use"
 
-/-- One work list item: a statement, or the return of a call that writes the result to `x`. -/
-inductive Item where
-  | run (s : Stmt)
-  | ret (x : Name) (e : Expr)
-deriving Repr
+/-- The address of the word `i` of the array `x`. -/
+def elem (sc : Scope) (x : String) (i : CoreLang.Expr) : Except String CoreLang.Expr := do
+  let .var a ← find sc x | throw s!"'{x}' is not a variable"
+  return fold (.op .add (num (a.setWidth 16)) i)
 
-/-- A configuration: the work list and the store. -/
-abbrev Config := List Item × Store
+def expr (sc : Scope) : Expr → Except String CoreLang.Expr
+  | .num w => pure (num w)
+  | .var x => do
+    match ← find sc x with
+    | .val w => pure (num w)
+    | .var a | .fn _ _ a => pure (.var a)
+    | .port _ => throw s!"'{x}' is a port, which a program cannot read"
+  | .idx x i => do return .load (← elem sc x (← expr sc i))
+  | .not e => do return fold (isZero (← expr sc e))
+  | .compl e => do return fold (.op .not (.lit 0) (← expr sc e))
+  | .bin o a b => do return fold (← o.lower (← expr sc a) (← expr sc b))
 
-/-- One step with the input word `inp`. The empty work list `[]` is the end of the program.
-`setIdx` checks the index before it evaluates the value, as the machine code does. -/
-def step (P : Program) (inp : Word) : Config → Res Config
-  | ([], σ) => .ok ([], σ)
-  | (.run .skip :: k, σ) => .ok (k, σ)
-  | (.run (.set x e) :: k, σ) => do
-    let v ← e.eval P.ctx σ
-    .ok (k, σ.set x 0 v)
-  | (.run (.setIdx x i e) :: k, σ) => do
-    let .u16 w ← i.eval P.ctx σ | .wrong
-    let some (_, n) := P.ctx x | .wrong
-    if w.toNat < n then do
-      let v ← e.eval P.ctx σ
-      .ok (k, σ.set x w.toNat v)
-    else .trap
-  | (.run (.seq s₁ s₂) :: k, σ) => .ok (.run s₁ :: .run s₂ :: k, σ)
-  | (.run (.ite c t e) :: k, σ) => do
-    let .bool b ← c.eval P.ctx σ | .wrong
-    .ok (.run (if b then t else e) :: k, σ)
-  | (.run (.while c s) :: k, σ) => do
-    let .bool b ← c.eval P.ctx σ | .wrong
-    .ok (if b then .run s :: .run (.while c s) :: k else k, σ)
-  | (.run (.call x f args) :: k, σ) => do
-    let some fn := P.fns.find? (·.name == f) | .wrong
-    if args.length = fn.params.length then
-      .ok ((fn.params.zip args).map (fun pe => .run (.set pe.1 pe.2)) ++
-        .run fn.body :: .ret x fn.result :: k, σ)
-    else .wrong
-  | (.run (.input x) :: k, σ) => .ok (k, σ.set x 0 (.u16 inp))
-  | (.ret x e :: k, σ) => do
-    let v ← e.eval P.ctx σ
-    .ok (k, σ.set x 0 v)
+/-- The write of `v` to the place `p`. A port is a place, but not a value. -/
+def set (sc : Scope) (p : Expr) (v : CoreLang.Expr) : Except String CoreLang.Stmt := do
+  match p with
+  | .var x =>
+    match ← find sc x with
+    | .var a => pure (.set a v)
+    | .port q => pure (.out q v)
+    | _ => throw s!"'{x}' is not a variable"
+  | .idx x i => return .store (← elem sc x (← expr sc i)) v
+  | _ => throw "the left side of '=' is not a variable"
 
-/-- The initial configuration: the work list holds `main`, and each word of each variable holds the
-zero of its type. -/
-def Program.init (P : Program) : Config :=
-  ([.run P.main], fun x _ => match P.ctx x with
-    | some (τ, _) => τ.zero
-    | none => .unit)
+/-! ## Statements and declarations -/
 
-/-- `n` steps from the initial configuration. Step `i` reads the input word `inp i`. -/
-def run (P : Program) (inp : Nat → Word) : Nat → Res Config
-  | 0 => .ok P.init
-  | n + 1 => do step P (inp n) (← run P inp n)
+/-- The lowering monad for statements: the state is the next free RAM address. -/
+abbrev M := StateT Nat (Except String)
+
+/-- Allocate `n` words of RAM, and return the address of the first. -/
+def alloc (n : Nat) : M Addr := modifyGet fun a => (.ofNat 10 a, a + n)
+
+mutual
+/-- A statement, and the scope after it: `var` adds a name. -/
+def stmt (sc : Scope) : Stmt → M (CoreLang.Stmt × Scope)
+  | .var x e => do let a ← alloc 1; return (.set a (← expr sc e), (x, .var a) :: sc)
+  | .set p e => do return (← set sc p (← expr sc e), sc)
+  | .ite c t e => do return (.ite (← expr sc c) (← block sc t) (← block sc e), sc)
+  | .for i n b => do
+    let n ← expr sc n
+    let a ← alloc 1
+    let b ← block ((i, .var a) :: sc) b
+    return (.seq (.set a (.lit 0)) (.rep n (.seq b (.set a (.op .add (.var a) (.lit 1))))), sc)
+  | .call f args => do
+    let .fn k ps _ ← find sc f | throw s!"'{f}' is not a function before this one"
+    unless ps.length == args.length do throw s!"'{f}' needs {ps.length} arguments"
+    let sets ← (ps.zip args).mapM fun (p, e) => return CoreLang.Stmt.set p (← expr sc e)
+    return (sets.foldr .seq (.call k), sc)
+/-- A block. Its local names are not in scope after it. -/
+def block (sc : Scope) : List Stmt → M CoreLang.Stmt
+  | [] => pure .skip
+  | s :: ss => do let (c, sc) ← stmt sc s; return .seq c (← block sc ss)
+end
+
+/-- The lowered declarations so far: the scope, the procedures, and the initializers of the global
+variables. -/
+structure Out where
+  sc : Scope
+  procs : List CoreLang.Stmt := []
+  init : CoreLang.Stmt := .skip
+
+def decl (o : Out) : Decl → M Out
+  | .const x e => do return { o with sc := (x, .val (← value (← expr o.sc e))) :: o.sc }
+  | .var x n init => do
+    let n := (← value (← expr o.sc n)).toNat
+    unless init.length ≤ n do throw s!"'{x}' has more start values than words"
+    let sc := (x, .var (← alloc n)) :: o.sc
+    let sets ← init.zipIdx.mapM fun (e, i) => do set sc (.idx x (.num i)) (← expr sc e)
+    return { o with sc, init := sets.foldl .seq o.init }
+  | .fn f ps b => do
+    let as ← ps.mapM fun _ => alloc 1
+    let r ← alloc 1
+    let body ← block ((f, .var r) :: ps.zip (as.map .var) ++ o.sc) b
+    return { o with sc := (f, .fn o.procs.length as r) :: o.sc, procs := o.procs ++ [body] }
+
+/-- The ports: names that a program can write but not read. -/
+def ports : Scope := [("ctl", .port .ctl), ("mosi", .port .mosi), ("sck", .port .sck)]
+
+/-- The core language program. `setup` and `loop` are procedures, and the core language calls
+them. -/
+def lower (P : Program) : Except String CoreLang.Program := do
+  let (o, words) ← (P.foldlM decl { sc := ports }).run 0
+  if words > 1024 then throw s!"the variables need {words} words, more than the 1024 of the RAM"
+  let .fn s [] _ ← find o.sc "setup" | throw "the program has no function 'setup()'"
+  let .fn l [key] _ ← find o.sc "loop" | throw "the program has no function 'loop(key)'"
+  return { procs := o.procs, setup := .seq o.init (.call s), key, loop := .call l }
 
 end Lang

@@ -1,100 +1,141 @@
-import Lang.Typing
+import Lang.Parser
+import Lang.Library
+import Lang.Harness
+import CoreLang.Print
 
-/-! Tests of the semantics of `Lang.lean` and of the checker of `Lang/Typing.lean`. -/
+/-! # The tests of the language
+
+Each test runs a program in the harness: the source-level run and the machine run must agree at the
+start of each frame. -/
 
 namespace Lang.Test
+open Harness
 open Isa (Word)
 
-def u (k : Nat) : Expr := .lit (.u16 (.ofNat 16 k))
-def v (x : Name) : Expr := .var x
+/-- The program of the core language, or the first error of `parse` or `lower`. -/
+def core (p : Except String Lang.Program) : Except String CoreLang.Program := p >>= lower
 
-def seqs : List Stmt → Stmt
-  | [] => .skip | [s] => s | s :: ss => .seq s (seqs ss)
+/-- The error message, or "ok". -/
+def msg {α : Type} : Except String α → String | .ok _ => "ok" | .error e => e
 
-/-- fun next(c: u16, d: u16): u16 = if d == 0: c - 20 else: c + 1 -/
-def next : Fn where
-  name := "next"
-  params := ["next.c", "next.d"]
-  body := .skip
-  result := .ite (.op2 .eq (v "next.d") (u 0)) (.op2 .sub (v "next.c") (u 20))
-    (.op2 .add (v "next.c") (u 1))
-  ret := .u16
+/-- `check` with the pictures only, or the error. -/
+def pictures (p : Except String Lang.Program) (keys : Nat → Word) (n : Nat) (shots : List Nat)
+    (pic : Display → String) : Except String (List (Nat × String)) := do
+  return (← check (← core p) keys n shots pic).pictures
 
-def vars : List Var :=
-  [⟨"head", .u16, 1⟩, ⟨"dir", .u16, 1⟩, ⟨"over", .bool, 1⟩, ⟨"c", .u16, 1⟩, ⟨"btn", .u16, 1⟩,
-   ⟨"body", .u16, 256⟩, ⟨"used", .bool, 300⟩, ⟨"next.c", .u16, 1⟩, ⟨"next.d", .u16, 1⟩]
+/-! ## 1. The operators
 
-def prog (tail : Stmt) : Program where
-  vars := vars
-  fns := [next]
-  main := seqs [.setIdx "body" (u 0) (u 290), .set "dir" (u 1), .input "btn",
-    .call "c" "next" [.idx "body" (v "head"), v "dir"], tail]
+The program writes one word of `r` for each operator. A word of `0x8000` or more becomes the bitwise
+complement of a literal, and a constant expression folds into one literal. -/
 
-/-- The run until the work list is empty: the final result, the number of steps, and the maximum
-number of open calls. -/
-def toEnd (P : Program) (inp : Word) (fuel : Nat) : String := Id.run do
-  let mut c := P.init
-  let mut deep := 0
-  for i in [0:fuel] do
-    if c.1.isEmpty then
-      return s!"end after {i} steps, c = {repr (c.2 "c" 0)}, btn = {repr (c.2 "btn" 0)}, \
-        used[291] = {repr (c.2 "used" 291)}, open calls at most {deep}"
-    match step P inp c with
-    | .ok c' => c := c'; deep := max deep (rets c'.1)
-    | .trap => return s!"trap after {i} steps"
-    | .wrong => return s!"type error after {i} steps"
-  return "no end"
+def opsText : String := "var r[16]
 
-/-- info: "end after 13 steps, c = Lang.Val.u16 0x0123#16, btn = Lang.Val.u16 0x0010#16, used[291] = Lang.Val.bool true, open calls at most 1" -/
-#guard_msgs in #eval toEnd (prog (.setIdx "used" (v "c") (.lit (.bool true)))) 16 1000
--- An out-of-bounds index: `body[300]`.
-/-- info: "trap after 12 steps" -/
-#guard_msgs in #eval toEnd (prog (.set "c" (.idx "body" (u 300)))) 16 1000
--- A type error at run time: `if head: ...`.
-/-- info: "type error after 12 steps" -/
-#guard_msgs in #eval toEnd (prog (.ite (v "head") .skip .skip)) 16 1000
--- A call of a function that does not exist.
-/-- info: "type error after 12 steps" -/
-#guard_msgs in #eval toEnd (prog (.call "c" "prev" [])) 16 1000
--- `run` gives the same configuration as the loop: after 12 steps, `c` is 291, and the work list
--- has only the last `skip`.
-/-- info: "work list length 1, c = Lang.Val.u16 0x0123#16" -/
-#guard_msgs in #eval match run (prog .skip) (fun _ => 16) 12 with
-  | .ok c => s!"work list length {c.1.length}, c = {repr (c.2 "c" 0)}"
-  | .trap => "trap" | .wrong => "type error"
+fun f(a, b):
+  return a - b
 
-/-! ## The checker -/
+fun setup():
+  var x = 5
+  r[0] = x < 7
+  r[1] = x > 7
+  r[2] = x <= 5
+  r[3] = x >= 6
+  r[4] = x == 5 && x != 4
+  r[5] = x == 4 || 0
+  r[6] = !x
+  r[7] = ~x
+  r[8] = x << 3
+  r[9] = 0xF000 >> 4
+  r[10] = 0xABCD
+  r[11] = f(x, 7)
+  r[12] = 3 * 4 + 1
+  r[13] = x & 4 | 2
+  r[14] = x >> 1
+  r[15] = x && 2
 
-/-- A copy of `next` with the name `f` and a body that calls `next`. -/
-def callsNext (f : Name) : Fn := { next with name := f, body := .call "c" "next" [u 1, u 2] }
+fun loop(key):
+  skip"
 
--- The checker accepts the program of the first run.
-#guard (prog (.setIdx "used" (v "c") (.lit (.bool true)))).check
--- An out-of-bounds index is a trap at run time. It is not a type error.
-#guard (prog (.set "c" (.idx "body" (u 300)))).check
--- `if head: ...` with `head : u16`.
-#guard !(prog (.ite (v "head") .skip .skip)).check
--- A `bool` value written to a `u16` variable.
-#guard !(prog (.set "c" (.lit (.bool true)))).check
--- A call of a function that does not exist.
-#guard !(prog (.call "c" "prev" [])).check
--- A call with the wrong number of arguments.
-#guard !(prog (.call "c" "next" [u 1])).check
--- `body` is an array of 256 words. It is not a scalar.
-#guard !(prog (.set "c" (v "body"))).check
--- `c >> 8` with `c : u16`.
-#guard (prog (.set "c" (.op1 (.shr 8) (v "c")))).check
--- `over >> 1` with `over : bool`.
-#guard !(prog (.set "c" (.op1 (.shr 1) (v "over")))).check
--- A function can call an earlier function.
-#guard { prog .skip with fns := [next, callsNext "f"] }.check
--- A function that calls itself.
-#guard !{ prog .skip with fns := [callsNext "next"] }.check
--- A function that calls a later function.
-#guard !{ prog .skip with fns := [callsNext "f", next] }.check
+-- `r` is at the address 0. The machine agrees with the source run.
+#guard match core (parse "" opsText) with
+  | .ok P => (check P (fun _ => 0) 0 [] fun _ => "").toBool &&
+    (List.range 16).map (fun i => (start P).mem (.ofNat 10 i)) ==
+      [1, 0, 1, 0, 1, 0, 0, 0xFFFA, 40, 0x0F00, 0xABCD, 0xFFFE, 13, 6, 2, 1]
+  | .error _ => false
 
--- The result of the checker gives `ProgOk`, and then the theorems apply to the program.
-example (inp : Nat → Word) (n : Nat) : run (prog .skip) inp n ≠ .wrong :=
-  (run_ok inp n (check_sound (by decide +kernel))).1
+-- The errors of `parse` and of `lower`.
+#guard msg (parse "" "fun setup():\n  x = (1 +\n") == "line 2: expected an expression"
+#guard msg (core (parse "" "fun setup():\n  y = 1\nfun loop(key):\n  skip")) ==
+  "'y' is not declared before this use"
+#guard msg (core (parse "" "var a\nfun setup():\n  a = mosi\nfun loop(key):\n  skip")) ==
+  "'mosi' is a port, which a program cannot read"
+#guard msg (core (parse "" "var a\nfun setup():\n  a = a * 2\nfun loop(key):\n  skip")) ==
+  "expected a constant"
+#guard msg (core (parse "" "fun f():\n  f()\nfun setup():\n  f()\nfun loop(key):\n  skip")) ==
+  "'f' is not a function before this one"
+
+/-! ## 2. The library on a screen of 8 x 4 pixels -/
+
+def rectsText : String := "fun setup():
+  init()
+  set_color(0)
+  clear_screen()
+  set_color(1)
+  draw_rect(2, 1, 4, 2)
+  set_color(2)
+  draw_rect(4, 2, 6, 3)
+
+fun loop(key):
+  skip"
+
+/-- `.` is the color 0, `#` the color 1, and `o` the color 2. -/
+def small : Display → String := picture 8 4 fun | 0 => '.' | 1 => '#' | 2 => 'o' | _ => '?'
+
+-- Two rectangles on black. The second rectangle covers the pixel (4, 2) of the first.
+#guard (pictures (parse (library 8 4 2) rectsText) (fun _ => 0) 0 [0] small).toOption ==
+  some [(0, "........\n..###...\n..##ooo.\n....ooo.")]
+
+/-! ## 3. The printer
+
+The text shows the output of `lower`. Each name has a dedicated RAM address: `total` is `m[0]`, the
+parameters of `add3` are `m[1]` to `m[3]`, its result variable is `m[4]`, `key` is `m[6]`, and `i`
+is `m[8]`. A call writes the arguments to the parameters, and then the caller reads the result
+variable. `for` lowers to a counter and `rep`. The core language has no `>`, thus `key > i` becomes
+`i < key`. -/
+
+def printText : String := "var total
+
+fun add3(a, b, c):
+  return a + b + c
+
+fun setup():
+  total = add3(1, 2, 3)
+
+fun loop(key):
+  for i < 4:
+    if key > i: total = total + 1"
+
+/--
+info: proc 0:
+  m[4] = (m[1] + m[2]) + m[3]
+proc 1:
+  m[1] = 1
+  m[2] = 2
+  m[3] = 3
+  call 0
+  m[0] = m[4]
+proc 2:
+  m[8] = 0
+  rep 4:
+    if m[8] < m[6]:
+      m[0] = m[0] + 1
+    m[8] = m[8] + 1
+setup:
+  call 1
+key: m[6]
+loop:
+  call 2
+-/
+#guard_msgs in
+#eval IO.println (match core (parse "" printText) with | .ok P => P.print | .error e => e)
 
 end Lang.Test
