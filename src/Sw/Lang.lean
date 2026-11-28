@@ -1,32 +1,32 @@
-import CoreLang
+import Sw.CoreLang
 
 /-! # The language
 
-This language extends the core language (`CoreLang.lean`) with names, operators, `for`, and
-functions with parameters and a result. It has no semantics of its own: `lower` translates a
-program to the core language, and that translation defines its semantics. The parser
-(`Lang/Parser.lean`) builds a `Program` from source text.
+The language extends the core language (`Sw/CoreLang.lean`) with names, operators, `for`, and
+functions with parameters and a result. It has no semantics of its own: `lower` translates each
+program to the core language, and that translation defines the semantics. The parser
+(`Sw/LangParser.lean`) builds a `Program` from source text.
 
-* A name denotes a constant, a variable, a port, or a function. Every variable, function
-  parameter, and local variable gets a static RAM address. As a result, a function cannot call
-  itself and sees only earlier functions.
-* A call writes its arguments to the parameters in order and then runs the function. Inside `f`,
-  the name `f` denotes the result variable. After the declaration of `f`, `f` holds the result of
-  the last call. If `f` does not write `f`, the result stays at the value from the previous call.
-  The first call gives 0 because RAM starts at 0.
-* `p = f(…)` runs `f(…)` and then `p = f`. As a result, it evaluates the index of `p` after the
-  call. If `f` changes `i`, then `a[i] = f()` writes to the new `a[i]`.
-* An expression with no variables is a compile-time constant word. Every constant, array size,
-  factor of `*`, and right operand of `<<` or `>>` must be compile-time constant. Constants wrap
-  as 16-bit words: `65535 + 1` wraps to 0.
-* `lower` emits no bounds guard. `a[i]` accesses the word at the address of `a` plus `i`, modulo
+* A name denotes a constant, a variable, a port, or a function. Each variable is statically
+  allocated: function parameters and local variables also get fixed RAM addresses. Because of this,
+  a function cannot call itself and sees only earlier functions.
+* A call writes the arguments to the parameters in order, then runs the function. Inside `f`, the
+  name `f` denotes its result variable. After the declaration of `f`, the value `f` holds the
+  result of the last call. If `f` does not write `f`, it keeps the value from the previous call. The
+  first call gives 0 because RAM starts at zero.
+* `p = f(…)` runs `f(…)` and then assigns `p = f`. As a result, the program evaluates any index in
+  `p` after the call. If `f` changes `i`, then `a[i] = f()` writes to the new `a[i]`.
+* An expression without variables is a compile-time constant word. Constants, array sizes, both
+  factors of `*`, and the right operand of `<<` and `>>` must be constant expressions. A constant is
+  a 16-bit word: `65535 + 1` wraps around to 0.
+* `lower` does not test array bounds. `a[i]` is the word at the address of `a` plus `i`, modulo
   1024. With `var a[2]` and `var b`, `a[2] = 7` writes `b`, and `a[1024]` is `a[0]`.
-* No constant, variable, function, parameter, or `for` index can reuse a port name. `var ctl` is
-  an error because it shadows the port. A parameter must not share the name of its function,
-  because the result variable shadows it. A function can reuse the name of an earlier function
-  and shadow it.
-* `setup()` and `loop(key)` are functions. The program runs `setup()` once, and then runs
-  `loop(key)` on each frame with the input word as `key`.
+* No constant, variable, function, parameter, or `for` index can share the name of a port. `var ctl`
+  is an error because it shadows the port. A parameter must not share the name of its function
+  because the result variable shadows it. A function can share the name of an earlier function. It
+  then shadows the earlier function.
+* `setup()` and `loop(key)` are functions. The program runs `setup()` once, then runs `loop(key)`
+  for each frame with the input word as `key`.
 -/
 
 namespace Lang

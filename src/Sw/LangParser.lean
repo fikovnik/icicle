@@ -1,4 +1,4 @@
-import Lang
+import Sw.Lang
 
 /-! # Language parser
 
@@ -48,8 +48,7 @@ line with deeper indentation than the previous line starts with INDENT. Every ot
 with one DEDENT for each block that it closes, followed by NEWLINE. At the end of the input, the
 lexer closes every open block with DEDENT and then emits EOF. -/
 
-namespace Parser
-open Lang
+namespace Lang.Parser
 
 /-! ## Tokens and the lexer -/
 
@@ -144,7 +143,7 @@ the same position, the new message replaces the old message. -/
 def fail {α : Type} (msg : String) : P α := do
   let s ← get
   let line := (s.toks.headD (0, .eof)).1
-  if s.pos ≥ s.far.1 then set { s with far := (s.pos, s!"line {line}: {msg}") }
+  if s.pos ≥ s.far.1 then MonadState.set { s with far := (s.pos, s!"line {line}: {msg}") }
   throw ()
 
 /-- Consume the next token if `f` accepts it. Otherwise fail with "expected `what`". -/
@@ -152,7 +151,7 @@ def take {α : Type} (what : String) (f : Tok → Option α) : P α := do
   let s ← get
   if let (_, t) :: ts := s.toks then
     if let some a := f t then
-      set { s with toks := ts, pos := s.pos + 1 }
+      MonadState.set { s with toks := ts, pos := s.pos + 1 }
       return a
   fail s!"expected {what}"
 
@@ -257,9 +256,9 @@ def decl : P Decl := label (
       return .var x (n.getD (.num 1)) (init.getD [])) <|>
   fn) "a declaration"
 
-end Parser
+end Lang.Parser
 
-open Parser in
+open Lang.Parser in
 /-- Parses `src` into a `Lang.Program`, or returns the first syntax error with its line number. The
 parser reads the library `lib` first. Library tokens have no EOF token. -/
 def Lang.parse (lib src : String) : Except String Lang.Program := do

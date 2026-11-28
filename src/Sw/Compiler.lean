@@ -1,19 +1,19 @@
-import Asm
-import CoreLang
+import Sw.Asm
+import Sw.CoreLang
 
 /-! # The compiler
 
-`compile` translates a core language program (`CoreLang.lean`) into a ROM program.
-Expression code pushes its value onto the stack, and statement code leaves the stack
-unchanged. Every jump is relative, so every code block is position-independent. Only `call`
+`compile` translates a core language program (`Sw/CoreLang.lean`) into a ROM program. Compiled
+expression code pushes its value onto the stack. Compiled statement code leaves the stack
+unchanged. Because every jump is relative, each code block is position-independent. Only `call`
 uses an absolute address.
 
-The stack holds 255 words. `Expr.depth` and `Stmt.depth` compute the maximum number of
-words that a code block adds to the stack. `compile` returns an error if a program can need
-more. The proof is in `Compile/Correct.lean`, and the tests are in `test/CompileTest.lean`.
+The stack holds 255 words. `Expr.depth` and `Stmt.depth` compute the maximum stack growth of a
+code block. If a program can exceed 255 words, `compile` returns an error. The correctness proof
+is in `Sw/CompilerCorrect.lean`, and the tests are in `test/CompilerTest.lean`.
 -/
 
-namespace Compile
+namespace Compiler
 open Isa CoreLang
 
 /-- The procedure table. Each entry holds the address of a procedure and the maximum number
@@ -50,7 +50,7 @@ def stmt (tbl : Table) : Stmt → List Instr
     | some (a, _) => [.call (.ofNat 12 a), .drop]
     | none => []
 
-end Compile
+end Compiler
 
 /-! The two depth functions are in the `CoreLang` namespace so proofs can use dot notation
 such as `e.depth` for an expression `e`. -/
@@ -65,7 +65,7 @@ def Expr.depth : Expr → Nat
   | .shl e => max e.depth 2
 
 /-- The maximum number of words that the code of `s` adds to the stack. -/
-def Stmt.depth (tbl : Compile.Table) : Stmt → Nat
+def Stmt.depth (tbl : Compiler.Table) : Stmt → Nat
   | .skip => 0
   | .set _ e | .out _ e => e.depth
   | .store i e => max (max i.depth 2) (e.depth + 1)
@@ -78,7 +78,7 @@ def Stmt.depth (tbl : Compile.Table) : Stmt → Nat
 
 end CoreLang
 
-namespace Compile
+namespace Compiler
 open Isa CoreLang
 
 /-- Compiles procedures `ps` starting at address `a`, and returns their code with the full
@@ -112,4 +112,4 @@ def compile (P : Program) : Except String Asm.Program :=
   if max (P.setup.depth tbl) (P.loop.depth tbl) ≤ 255 then Asm.Program.ofCode (code P)
   else .error "the program can need more than 255 stack words"
 
-end Compile
+end Compiler

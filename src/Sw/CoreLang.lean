@@ -1,20 +1,18 @@
 import Isa
-import Isa.Ports
+import IsaPorts
 
 /-! # The core language
 
-This module defines the compiler source language and its semantics. The compiler proof targets
-this language. The surface language (`Lang.lean`) adds names and operators, and lowers each
-program to this core language.
+The source language of the compiler and its semantics. The compiler proof targets this language.
+The surface language (`Sw/Lang.lean`) adds names and operators, and it lowers each program to this
+core language.
 
-* One type: the 16-bit word. A condition is true when it is not 0.
+* One type: the 16-bit word. A condition is true when it is nonzero.
 * A variable is a RAM address below `0x400`. `load i` reads RAM at `i` modulo 1024.
-* Ports are write-only. The state records port writes newest first.
-* `rep n s` evaluates `n` once and runs `s` exactly `n` times. As a result, every statement
-  terminates.
+* Ports are write-only. The state records each port write, newest first.
+* `rep n s` evaluates `n` once and runs `s` exactly `n` times, so every statement terminates.
 * A procedure has no parameters and no result. Procedure `f` sees only earlier procedures.
-* A program runs `setup`, then loops forever: each frame writes the input word to `key` and runs
-  `loop`.
+* A program runs `setup`, then an infinite loop: the input word goes to `key`, and then `loop` runs.
 -/
 
 namespace CoreLang
