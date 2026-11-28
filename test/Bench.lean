@@ -1,23 +1,14 @@
-import Hw
-import Asm
 import Demo
 import Snake
+import Harness
 
 /-!
-# Emit
+# The input of the test benches
 
-This program writes the Verilog files to `build/`: the ALU, the demo, the computer, the machine,
-and the board, with their test benches. It also writes the pin file of the demo, and the ROM words
-and the listing of the test program. The expected value of each test vector comes from
-`Circuit.eval`. The expected registers and port registers of the machine come from
-`Computer.tick Computer.fn`, with the input stream `inputs`. For the board, it writes the pin file,
-the ROM words and the listing of the program `Demo.board`, and the ROM words of the program
-`Demo.sim`. The test bench of the board runs `Demo.sim` with `Demo.presses`, and its expected bytes
-are the list `Demo.want`. The `#guard` of `Demo.lean` compares `Demo.want` with the run of
-`Demo.sim` on `Ports.step`. For Snake, it writes the ROM words and the listing of `Snake.board`,
-the ROM words of `Snake.sim`, and a second test bench of the board. Its expected bytes and its
-button presses come from the machine run `Snake.bench`. `make emit` runs this program in the
-root folder.
+This file holds the data that `tools/Emit.lean` embeds in the test benches. The test vectors of
+the ALU and the program of the machine come first. Then come the button presses and the expected
+bytes of the board with `Demo`, and the taps of the board with `Snake`. The tests in this folder use
+the same data.
 -/
 
 open Hw Asm
@@ -118,37 +109,69 @@ def testProgram : Except String Program := assemble do
 high byte is `i`, and its low byte is `255 - i`, for each `i` less than 256. -/
 def inputs (i : Nat) : BitVec 16 := .ofNat 16 (255 * (i + 1))
 
-/-- The program writes the files. BUT1 is pin 41, BUT2 is pin 42, LED1 is pin 40, and LED2 is
-pin 51. The test bench of the machine runs two clock edges for each instruction of the test
-program, and 4 more edges in the halt loop. The test bench of the board runs all the
-instructions of `Demo.presses`. -/
-def main : IO Unit := do
-  let p ← IO.ofExcept testProgram
-  let b ← IO.ofExcept (Demo.program Demo.board)
-  let s ← IO.ofExcept (Demo.program Demo.sim)
-  let snake ← IO.ofExcept (Snake.rom Snake.board)
-  let snakeSim ← IO.ofExcept (Snake.rom Snake.sim)
-  let (want, presses) ← IO.ofExcept Snake.bench
-  let ps := Demo.presses.map fun (pin, _, n) => (pin, n)
-  IO.FS.createDirAll "build"
-  IO.FS.writeFile "build/alu.v" (verilog "alu" aluFlat)
-  IO.FS.writeFile "build/alu_tb.v" (testbench "alu" aluFlat aluVectors)
-  IO.FS.writeFile "build/demo.v" (verilog "demo" demo)
-  IO.FS.writeFile "build/demo_tb.v" (testbench "demo" demo [0, 1, 2, 3])
-  IO.FS.writeFile "build/demo.pcf" (pcf [41, 42] [40, 51])
-  IO.FS.writeFile "build/computer.v" (verilog "computer" computerFlat)
-  IO.FS.writeFile "build/machine.v" machine
-  IO.FS.writeFile "build/machine_tb.v"
-    (machineBench p.rom inputs "build/prog.hex" (2 * p.code.length + 4))
-  IO.FS.writeFile "build/prog.hex" (romHex p.rom)
-  IO.FS.writeFile "build/prog.lst" p.listing
-  IO.FS.writeFile "build/board.v" Board.top
-  IO.FS.writeFile "build/board.pcf" Board.pcf
-  IO.FS.writeFile "build/board.hex" (romHex b.rom)
-  IO.FS.writeFile "build/board.lst" b.listing
-  IO.FS.writeFile "build/board_sim.hex" (romHex s.rom)
-  IO.FS.writeFile "build/board_tb.v" (Board.bench "build/board_sim.hex" Demo.want ps)
-  IO.FS.writeFile "build/snake.hex" (romHex snake.rom)
-  IO.FS.writeFile "build/snake.lst" snake.listing
-  IO.FS.writeFile "build/snake_sim.hex" (romHex snakeSim.rom)
-  IO.FS.writeFile "build/snake_tb.v" (Board.bench "build/snake_sim.hex" want presses)
+namespace Demo
+open Isa
+
+/-- Each entry is a pin, its bit in the input word, and a duration in instructions. The pin `""`
+means no button. A button stays pressed for 3 frames or more after the rectangle reaches the edge.
+Thus a small timing shift of the entries, for example by the synchronizers of the board, does not
+change the bytes. -/
+def presses : List (String × Nat × Nat) :=
+  [("", 0, 33000), ("BTN_RIGHT", 8, 6000), ("", 0, 1000), ("BTN_UP", 4, 6000), ("", 0, 1000),
+    ("BTN_LEFT", 32, 9000), ("", 0, 1000), ("BTN_DOWN", 16, 9000), ("", 0, 1000)]
+
+/-- Each command byte with `dc` 0, then its data bytes with `dc` 1. -/
+def bytes (cs : List (Nat × List Nat)) : List (Bool × Nat) :=
+  cs.flatMap fun (c, d) => (false, c) :: d.map ((true, ·))
+
+/-- The commands of `rect` for the corner `(x, y)`, the size `w` x `h`, and `color`. Each high byte
+of a coordinate is 0, thus the coordinates must be below 256. -/
+def fill (x y w h color : Nat) : List (Nat × List Nat) :=
+  [(0x2A, [0, x, 0, x + w - 1]), (0x2B, [0, y, 0, y + h - 1]),
+    (0x2C, (List.replicate (w * h) [color / 256, color % 256]).flatten)]
+
+/-- The bytes that the display must read from `sim` with `presses`: the initialization, the black
+screen, and the rectangle at each corner of `cs`. RIGHT moves it once to the edge, UP once, LEFT
+twice, and DOWN twice. A move fills the rectangle at the old corner with black and at the new
+corner with blue, and a frame at an edge sends no byte. The board test bench also uses this list. -/
+def want : List (Bool × Nat) :=
+  let cs := [(5, 5), (10, 5), (10, 0), (5, 0), (0, 0), (0, 5), (0, 10)]
+  bytes ([(0x01, []), (0x11, []), (0x36, [0x28]), (0x3A, [0x55]), (0x29, [])] ++ fill 0 0 13 12 0 ++
+    fill 5 5 3 2 31 ++ (cs.zip cs.tail).flatMap fun ((x, y), (x', y')) =>
+      fill x y 3 2 0 ++ fill x' y' 3 2 31)
+
+end Demo
+
+namespace Snake
+open Isa (Word)
+
+/-- The taps of the bench: DOWN at frame 2, and RIGHT at frame 5. The input word of a frame has
+UP 4, RIGHT 8, DOWN 16, and LEFT 32. -/
+def benchTaps : List (Nat × Word) := [(2, 16), (5, 8)]
+
+def benchFrames : Nat := 8
+
+/-- The button pin of a tap. -/
+def pin : Word → String
+  | 4 => "BTN_UP" | 8 => "BTN_RIGHT" | 16 => "BTN_DOWN" | 32 => "BTN_LEFT" | _ => ""
+
+/-- The button presses of the bench: a pin and a duration in instructions for each segment, in the
+format of `Hw.Board.bench`. `reads` holds the instruction index of the read of each frame, and the
+bench stops after `stop` instructions. A tap at the frame `k` holds its button from the midpoint
+between the reads `k - 1` and `k` to the midpoint between the reads `k` and `k + 1`. Thus a small
+delay on the board, for example from the synchronizers, has no effect. -/
+def presses (reads : List Nat) (stop : Nat) : List (String × Nat) :=
+  let mid (k : Nat) := (reads.getD (k - 1) 0 + reads.getD k 0) / 2
+  let (t, ps) := benchTaps.foldl (fun (t, ps) (k, w) =>
+    (mid (k + 1), ps ++ [("", mid k - t), (pin w, mid (k + 1) - mid k)])) (0, [])
+  ps ++ [("", stop - t)]
+
+/-- The bytes and the button presses of the bench, from the machine run of `sim` to the start of
+the frame `benchFrames`. Frame `k` starts after `starts[k]` instructions. Its first instruction
+pushes the address of the input word, and the second instruction reads the word. -/
+def bench : Except String (List (Bool × Nat) × List (String × Nat)) := do
+  let r ← Harness.frames (← core sim) (fun k => (benchTaps.lookup k).getD 0) benchFrames
+  let starts := (r.instrs.scanl (· + ·) 0).tail
+  return (Harness.bytes r.writes, presses (starts.map (· + 1)) (starts.getLastD 0))
+
+end Snake

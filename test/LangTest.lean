@@ -1,12 +1,12 @@
 import Lang.Parser
-import Lang.Library
-import Lang.Harness
+import Library
+import Harness
 import CoreLang.Print
 
 /-! # The tests of the language
 
-Each test runs a program in the harness: the source-level run and the machine run must agree at the
-start of each frame. -/
+Most tests run a program in the harness: the source-level run and the machine run must agree at the
+start of each frame. The error tests and the printer test do not run a program. -/
 
 namespace Lang.Test
 open Harness
@@ -72,6 +72,11 @@ fun loop(key):
   "expected a constant"
 #guard msg (core (parse "" "fun f():\n  f()\nfun setup():\n  f()\nfun loop(key):\n  skip")) ==
   "'f' is not a function before this one"
+#guard msg (core (parse ""
+    "fun f(f):\n  return f + 1\nfun setup():\n  skip\nfun loop(key):\n  skip")) ==
+  "'f' is a parameter with the name of its function"
+#guard msg (core (parse "" "var ctl\nfun setup():\n  skip\nfun loop(key):\n  skip")) ==
+  "'ctl' is the name of a port"
 
 /-! ## 2. The library on a screen of 8 x 4 pixels -/
 

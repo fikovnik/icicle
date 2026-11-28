@@ -11,12 +11,13 @@ The harness runs a program of the core language in two ways with the same input 
 
 At each frame start, the port writes so far and the RAM below `0x400` must agree. The display
 model consumes the port writes of the source run. The tests of the language and of Snake use the
-harness, and `Snake.bench` uses the machine run for the test bench of the board.
+harness, and `Snake.bench` uses the machine run for the test bench of the board. The display model
+is a test oracle. It is not a specification, and no theorem uses it.
 -/
 
 namespace Harness
 open Isa (Word PAddr)
-open CoreLang (Port Addr)
+open CoreLang (Port Addr portAt)
 
 /-! ## The display -/
 
@@ -118,9 +119,6 @@ structure Mach where
   steps : Nat := 0
   depth : Nat := 0
 
-def portAt : Nat → Option Port
-  | 0x400 => some .ctl | 0x401 => some .mosi | 0x402 => some .sck | _ => none
-
 /-- One instruction, then the world writes the input word `x`. An instruction writes at
 most one data word: `swa` at the address in its field, `sw` at the address in the second stack
 word. -/
@@ -131,7 +129,8 @@ def Mach.step (rom : PAddr → Word) (x : Word) (m : Mach) : Mach :=
   let v := s.ram (.ofNat 16 a)
   let mem := (if a < 1028 then m.mem.set! a v else m.mem).set! 0x403 x
   { s := { s with ram := fun a => mem.getD a.toNat 0 }, mem, steps := m.steps + 1
-    out := ((portAt a).map (·, v)).toList ++ m.out, depth := max m.depth s.stack.length }
+    out := ((portAt (.ofNat 16 a)).map (·, v)).toList ++ m.out
+    depth := max m.depth s.stack.length }
 
 /-- Run until `pc` is `stop` after at least one instruction, or for at most `fuel` instructions. -/
 def Mach.run (rom : PAddr → Word) (stop : Nat) (x : Word) : Nat → Mach → Mach
