@@ -10,7 +10,7 @@ address.
 
 The stack has 255 words. `Expr.depth` and `Stmt.depth` give the maximum number of words that a
 code block adds to the stack, and `compile` gives an error if a program can need more. The proof
-is in `Compile/Correct.lean`, and the tests are in `Compile/Test.lean`.
+is in `Compile/Correct.lean`, and the tests are in `test/CompileTest.lean`.
 -/
 
 namespace Compile

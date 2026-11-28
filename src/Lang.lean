@@ -12,9 +12,19 @@ builds a `Program` of this file from a text.
   Thus a function cannot call itself, and it sees only the functions before it.
 * A call writes the arguments to the parameters in order, and then runs the function. In the body of
   `f`, the name `f` denotes the result variable. After the declaration of `f`, the value `f` is the
-  result of the last call.
+  result of the last call. If the body of `f` does not write `f`, the result is the value from the
+  previous call. The first call gives 0, because the RAM is initially zero.
+* `p = f(…)` is the call `f(…)`, and then `p = f`. Thus the index of `p` is evaluated after the
+  call. If `f` changes `i`, then in `a[i] = f()` the write goes to the new `a[i]`.
 * An expression without variables is a compile-time constant word. A constant, the size of an array,
-  a factor of `*`, and the right operand of `<<` and `>>` must be such an expression.
+  each factor of `*`, and the right operand of `<<` and `>>` must be such an expression. A constant
+  is a word: `65535 + 1` wraps around to 0.
+* `lower` emits no bounds check. `a[i]` is the word at the address of `a` plus `i`, modulo 1024.
+  With `var a[2]` and `var b`, `a[2] = 7` writes `b`, and `a[1024]` is `a[0]`.
+* No constant, variable, function, parameter, or `for` index can have the name of a port. `var ctl`
+  is an error, because it would shadow the port. A parameter must not have the name of its function,
+  because the result variable would shadow it. A function can have the name of an earlier function.
+  It then shadows the earlier function.
 * `setup()` and `loop(key)` are functions. The program runs `setup()` once, and then `loop(key)` for
   each frame with the input word as `key`.
 -/
@@ -151,6 +161,13 @@ def set (sc : Scope) (p : Expr) (v : CoreLang.Expr) : Except String CoreLang.Stm
 
 /-! ## Statements and declarations -/
 
+/-- The ports: names that a program can write but not read. -/
+def ports : Scope := [("ctl", .port .ctl), ("mosi", .port .mosi), ("sck", .port .sck)]
+
+/-- A new name must not be the name of a port, because it would shadow the port. -/
+def newName (x : String) : Except String Unit :=
+  if ports.any (·.1 == x) then throw s!"'{x}' is the name of a port" else pure ()
+
 /-- The lowering monad for statements: the state is the next free RAM address. -/
 abbrev M := StateT Nat (Except String)
 
@@ -160,10 +177,11 @@ def alloc (n : Nat) : M Addr := modifyGet fun a => (.ofNat 10 a, a + n)
 mutual
 /-- A statement, and the scope after it: `var` adds a name. -/
 def stmt (sc : Scope) : Stmt → M (CoreLang.Stmt × Scope)
-  | .var x e => do let a ← alloc 1; return (.set a (← expr sc e), (x, .var a) :: sc)
+  | .var x e => do newName x; let a ← alloc 1; return (.set a (← expr sc e), (x, .var a) :: sc)
   | .set p e => do return (← set sc p (← expr sc e), sc)
   | .ite c t e => do return (.ite (← expr sc c) (← block sc t) (← block sc e), sc)
   | .for i n b => do
+    newName i
     let n ← expr sc n
     let a ← alloc 1
     let b ← block ((i, .var a) :: sc) b
@@ -187,21 +205,23 @@ structure Out where
   init : CoreLang.Stmt := .skip
 
 def decl (o : Out) : Decl → M Out
-  | .const x e => do return { o with sc := (x, .val (← value (← expr o.sc e))) :: o.sc }
+  | .const x e => do newName x; return { o with sc := (x, .val (← value (← expr o.sc e))) :: o.sc }
   | .var x n init => do
+    newName x
     let n := (← value (← expr o.sc n)).toNat
     unless init.length ≤ n do throw s!"'{x}' has more start values than words"
     let sc := (x, .var (← alloc n)) :: o.sc
     let sets ← init.zipIdx.mapM fun (e, i) => do set sc (.idx x (.num i)) (← expr sc e)
     return { o with sc, init := sets.foldl .seq o.init }
   | .fn f ps b => do
+    newName f
+    ps.forM fun p => do
+      newName p
+      if p == f then throw s!"'{p}' is a parameter with the name of its function"
     let as ← ps.mapM fun _ => alloc 1
     let r ← alloc 1
     let body ← block ((f, .var r) :: ps.zip (as.map .var) ++ o.sc) b
     return { o with sc := (f, .fn o.procs.length as r) :: o.sc, procs := o.procs ++ [body] }
-
-/-- The ports: names that a program can write but not read. -/
-def ports : Scope := [("ctl", .port .ctl), ("mosi", .port .mosi), ("sck", .port .sck)]
 
 /-- The core language program. `setup` and `loop` are procedures, and the core language calls
 them. -/

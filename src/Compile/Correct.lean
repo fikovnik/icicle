@@ -10,8 +10,8 @@ The proof has five parts:
   `Spec`). The composition law of `Spec` is `Spec.seq`, written `h₁ ≫ h₂`.
 * The relation `Is` between a machine state and a source state, and one lemma for each
   instruction that the compiler emits.
-* `expr_correct` and `stmt_correct`: one case for each clause of `expr` and `stmt`. A lemma for
-  each clause gives the parts of its code.
+* `expr_correct` and `stmt_correct`: one case for each clause of `expr` and `stmt`. Each case
+  splits the code of its clause into parts with `At.append`.
 * `procs_correct`: the procedures compute `Program.env`.
 * `compile_correct`: the frame loop, by induction on the frames.
 -/
@@ -44,81 +44,24 @@ theorem At.length {a b : Nat} {c : List Instr} (h : At rom a c b) :
   | nil => exact h.symm
   | cons i c ih => rw [ih h.2]; simp; omega
 
-/-! ## The parts of the code
-
-The code of a clause of `expr` or `stmt` is a list of parts, concatenated with `++`. A part is the
-code of a subterm, or a block of instructions. A lemma for each clause gives the parts in the ROM,
-in code order. Each `∃` gives the address after a part. A clause with two parts, for example
-`set`, does not need a lemma: `At.append` splits its code directly.
-
-Each proof is the same: `List.append_assoc` reassociates each `++` to the right, and `At.append`
-splits the code at each `++`. In a case of `expr_correct` or `stmt_correct`, `obtain` splits a
-block of instructions into one fact for each instruction. Its `rfl` replaces the address after the
-block with the start address plus the number of instructions. -/
-
-section Parts
-variable {pc b : Nat} {tbl : Table}
-
-/-- The code of `load i`: the code of `i`, `mask`, and `lw`. -/
-theorem At.load {i : Expr} (h : At rom pc (expr (.load i)) b) :
-    ∃ m₁, At rom pc (expr i) m₁ ∧ ∃ m₂, At rom m₁ mask m₂ ∧ At rom m₂ [.lw] b := by
-  simpa only [expr, List.append_assoc, At.append] using h
-
-/-- The code of `op o x y` for a binary operation: the code of `x`, the code of `y`, and the ALU
-instruction. -/
-theorem At.op₂ {o : AluOp} {x y : Expr} (hu : o.unary = false)
-    (h : At rom pc (expr (.op o x y)) b) :
-    ∃ m₁, At rom pc (expr x) m₁ ∧ ∃ m₂, At rom m₁ (expr y) m₂ ∧ At rom m₂ [.alu o] b := by
-  simpa only [expr, hu, Bool.false_eq_true, ↓reduceIte, List.append_assoc, At.append] using h
-
-/-- The code of `op o x y` for a unary operation: the code of `y`, and the ALU instruction. The
-code has no part for `x`. -/
-theorem At.op₁ {o : AluOp} {x y : Expr} (hu : o.unary = true)
-    (h : At rom pc (expr (.op o x y)) b) :
-    ∃ m, At rom pc (expr y) m ∧ At rom m [.alu o] b := by
-  simpa only [expr, hu, ↓reduceIte, List.nil_append, At.append] using h
-
-/-- The code of `store i e`: the code of `i`, `mask`, the code of `e`, and the block `sw`,
-`drop`. -/
-theorem At.store {i e : Expr} (h : At rom pc (stmt tbl (.store i e)) b) :
-    ∃ m₁, At rom pc (expr i) m₁ ∧ ∃ m₂, At rom m₁ mask m₂ ∧ ∃ m₃, At rom m₂ (expr e) m₃ ∧
-      At rom m₃ [.sw, .drop] b := by
-  simpa only [stmt, List.append_assoc, At.append] using h
-
-/-- The code of `ite e c₁ c₂`: the code of `e`, `jz` over `c₁` and the `jmp`, the code of `c₁`,
-`jmp` over `c₂`, and the code of `c₂`. -/
-theorem At.ite {e : Expr} {c₁ c₂ : Stmt} (h : At rom pc (stmt tbl (.ite e c₁ c₂)) b) :
-    ∃ m₁, At rom pc (expr e) m₁ ∧
-      ∃ m₂, At rom m₁ [.jz (.ofNat 12 ((stmt tbl c₁).length + 2))] m₂ ∧
-      ∃ m₃, At rom m₂ (stmt tbl c₁) m₃ ∧
-      ∃ m₄, At rom m₃ [.jmp (.ofNat 12 ((stmt tbl c₂).length + 1))] m₄ ∧
-      At rom m₄ (stmt tbl c₂) b := by
-  simpa only [stmt, List.append_assoc, At.append] using h
-
-/-- The code of `rep n c`: the code of `n`, the head of the loop (`dup`, `jz` to the `drop`,
-`push 1`, `sub`), the code of `c`, and the block `jmp` back to the head, `drop`. -/
-theorem At.rep {n : Expr} {c : Stmt} (h : At rom pc (stmt tbl (.rep n c)) b) :
-    ∃ l, At rom pc (expr n) l ∧
-      ∃ m₁, At rom l [.dup, .jz (.ofNat 12 ((stmt tbl c).length + 4)), .push 1, .alu .sub] m₁ ∧
-      ∃ m₂, At rom m₁ (stmt tbl c) m₂ ∧
-      At rom m₂ [.jmp (-.ofNat 12 ((stmt tbl c).length + 4)), .drop] b := by
-  simpa only [stmt, List.append_assoc, At.append] using h
-
-/-- The code of a call of the procedure `f` at the address `a`: `call a`, and `drop` of the
-result. The proof looks up `f` in the table. -/
-theorem At.call {f a d : Nat} (hf : tbl[f]? = some (a, d)) (h : At rom pc (stmt tbl (.call f)) b) :
-    At rom pc [.call (.ofNat 12 a), .drop] b := by
-  simpa only [stmt, hf] using h
-
-end Parts
+/-- The code `c` is in the ROM from the address `a` if the ROM decodes each instruction of `c` at
+its address. The proof is an induction on `c`. -/
+theorem At.ofGet {a : Nat} {c : List Instr}
+    (h : ∀ i (hi : i < c.length), decode (rom (.ofNat 12 (a + i))) = c[i]) :
+    At rom a c (a + c.length) := by
+  induction c generalizing a with
+  | nil => rfl
+  | cons j c ih =>
+    refine ⟨h 0 (by simp), ?_⟩
+    rw [show a + (j :: c).length = a + 1 + c.length by simp; omega]
+    exact ih fun i hi => by
+      rw [show a + 1 + i = a + (i + 1) by omega]
+      exact h (i + 1) (by simp; omega)
 
 /-! ## The port writes of a run -/
 
 /-- A list of port writes, the newest first. -/
 abbrev Log := List (Port × Word)
-
-/-- The port at the data address `a`, if there is one. -/
-def portAt (a : DAddr) : Option Port := [Port.ctl, .mosi, .sck].find? (·.addr.setWidth 16 = a)
 
 /-- The port write of the instruction at `m.pc`: a list with zero or one write. `swa a` writes the
 top word to the address `a`, and `sw` writes it to the address in the word below it. -/
@@ -241,7 +184,8 @@ theorem Holds.write (h : Holds ram mem) (a : Addr) (v : Word) :
 theorem Holds.port (h : Holds ram mem) (p : Port) (v : Word) :
     Holds (Isa.write dataWords ram (p.addr.setWidth 16) v) mem := by
   intro b
-  have e : b.setWidth 16 ≠ p.addr.setWidth 16 := by cases p <;> simp [Port.addr] <;> bv_omega
+  have e : b.setWidth 16 ≠ p.addr.setWidth 16 := by
+    cases p <;> simp [Port.addr, ctlAddr, mosiAddr, sckAddr] <;> bv_omega
   unfold Isa.write
   split <;> simp [e, h b]
 
@@ -257,7 +201,7 @@ end Holds
 /-- No port has a source address. -/
 theorem portAt_low (a : Addr) : portAt (a.setWidth 16) = none := by
   have e : ∀ p : Port, p.addr.setWidth 16 ≠ a.setWidth 16 := by
-    intro p; cases p <;> simp [Port.addr] <;> bv_omega
+    intro p; cases p <;> simp [Port.addr, ctlAddr, mosiAddr, sckAddr] <;> bv_omega
   simp [portAt, e]
 
 /-- `portAt` finds each port at its own address. -/
@@ -424,9 +368,14 @@ theorem depth_pos (e : Expr) : 0 < e.depth := by
   induction e <;> simp only [Expr.depth] <;> (try split) <;> omega
 
 /-- The code of `e` pushes the value of `e`. The proof is an induction on `e`, with one case for
-each clause of `expr`. In each case, a lemma of the section "The parts of the code" splits the
-code into its parts, `obtain` names them, and `≫` composes them in sequence. Each `by omega`
-proves a stack bound from `hd`. -/
+each clause of `expr`.
+
+In each case, `simp only` splits the code of the clause into its parts: a part is the code of a
+subterm, or a block of instructions. `List.append_assoc` reassociates each `++` to the right, and
+`At.append` splits the code at each `++`. Then `obtain` names each part, and the address after
+it, in code order. `obtain` also splits a block into one fact for each instruction, and its `rfl`
+replaces the address after the block with the start address plus the number of instructions. `≫`
+composes the parts in sequence. Each `by omega` proves a stack bound from `hd`. -/
 theorem expr_correct (e : Expr) {pc b : Nat} {st : List Word} {s : St} (hA : At rom pc (expr e) b)
     (hd : st.length + e.depth ≤ 255) : Spec rom (Is pc st s) (Is b (e.eval s.mem :: st) s) := by
   induction e generalizing pc b st with
@@ -439,17 +388,20 @@ theorem expr_correct (e : Expr) {pc b : Nat} {st : List Word} {s : St} (hA : At 
     have ha : (a.setWidth 15).setWidth 16 = a.setWidth 16 := by simp
     exact ha ▸ push_ok h₁ (by omega) ≫ lw_ok h₂ (by omega)
   | load i ih =>
-    obtain ⟨m₁, hi, m₂, hm, hl, rfl⟩ := At.load hA
+    simp only [expr, List.append_assoc, At.append] at hA
+    obtain ⟨m₁, hi, m₂, hm, hl, rfl⟩ := hA
     simp only [Expr.depth] at hd
     exact ih hi (by omega) ≫ mask_ok hm (by omega) ≫ lw_ok hl (by omega)
   | op o x y ihx ihy =>
     cases hu : o.unary
     · -- Two operands: `x`, then `y` above it.
-      obtain ⟨m₁, hx, m₂, hy, hl, rfl⟩ := At.op₂ hu hA
+      simp only [expr, hu, Bool.false_eq_true, ↓reduceIte, List.append_assoc, At.append] at hA
+      obtain ⟨m₁, hx, m₂, hy, hl, rfl⟩ := hA
       simp only [Expr.depth, hu, Bool.false_eq_true, ↓reduceIte] at hd
       exact ihx hx (by omega) ≫ ihy hy (by simp; omega) ≫ alu_ok hl hu (by omega)
-    · -- One operand: only `y`.
-      obtain ⟨m, hy, hl, rfl⟩ := At.op₁ hu hA
+    · -- One operand: only `y`. The code has no part for `x`.
+      simp only [expr, hu, ↓reduceIte, List.nil_append, At.append] at hA
+      obtain ⟨m, hy, hl, rfl⟩ := hA
       simp only [Expr.depth, hu, ↓reduceIte] at hd
       have := depth_pos y
       exact ihy hy (by omega) ≫ alu1_ok _ hl hu (by omega)
@@ -476,8 +428,8 @@ theorem repeat_succ {α : Type} (f : α → α) (k : Nat) (a : α) :
   | succ k ih => rw [Nat.repeat, ih]; rfl
 
 /-- The code of `c` executes `c`, and preserves the stack. The proof is an induction on `c`, with
-one case for each clause of `stmt`. The loop of `rep` needs a nested induction on the number of
-iterations. -/
+one case for each clause of `stmt`. Each case splits its code as in `expr_correct`. The loop of
+`rep` needs a nested induction on the number of iterations. -/
 theorem stmt_correct {tbl : Table} {env : List (St → St)} (hP : Procs rom tbl env) (c : Stmt)
     {pc b : Nat} {st : List Word} {s : St} (hA : At rom pc (stmt tbl c) b)
     (hd : st.length + c.depth tbl ≤ 255) : Spec rom (Is pc st s) (Is b st (c.exec env s)) := by
@@ -490,7 +442,8 @@ theorem stmt_correct {tbl : Table} {env : List (St → St)} (hP : Procs rom tbl 
     simp only [Stmt.depth] at hd
     exact expr_correct e he hd ≫ set_ok h (by omega)
   | store i e =>
-    obtain ⟨m₁, hi, m₂, hm, m₃, he, hsw, hdrop, rfl⟩ := At.store hA
+    simp only [stmt, List.append_assoc, At.append] at hA
+    obtain ⟨m₁, hi, m₂, hm, m₃, he, hsw, hdrop, rfl⟩ := hA
     simp only [Stmt.depth] at hd
     exact expr_correct i hi (by omega) ≫ mask_ok hm (by omega) ≫
       expr_correct e he (by simp; omega) ≫ sw_ok hsw (by omega) ≫ drop_ok hdrop (by omega)
@@ -503,7 +456,9 @@ theorem stmt_correct {tbl : Table} {env : List (St → St)} (hP : Procs rom tbl 
     simp only [Stmt.depth] at hd
     exact ih₁ h₁ (by omega) ≫ ih₂ h₂ (by omega)
   | ite e c₁ c₂ ih₁ ih₂ =>
-    obtain ⟨m₁, he, _, ⟨hjz, rfl⟩, m₂, h₁, _, ⟨hjmp, rfl⟩, h₂⟩ := At.ite hA
+    -- The parts: the code of `e` to `m₁`, `jz`, the code of `c₁` to `m₂`, `jmp`, the code of `c₂`.
+    simp only [stmt, List.append_assoc, At.append] at hA
+    obtain ⟨m₁, he, _, ⟨hjz, rfl⟩, m₂, h₁, _, ⟨hjmp, rfl⟩, h₂⟩ := hA
     have := h₁.length
     have := h₂.length
     simp only [Stmt.depth] at hd
@@ -517,7 +472,10 @@ theorem stmt_correct {tbl : Table} {env : List (St → St)} (hP : Procs rom tbl 
       exact expr_correct e he (by omega) ≫ jz_next hjz hv (by omega) ≫ ih₁ h₁ (by omega) ≫
         jmp_ok hjmp (fwd (by omega)) (by omega)
   | rep n c ih =>
-    obtain ⟨l, hn, _, ⟨hdup, hjz, hpush, hsub, rfl⟩, m, hc, hjmp, hdrop, rfl⟩ := At.rep hA
+    -- The parts: the code of `n` to the loop head `l`, the four instructions of the head, the
+    -- code of `c` to `m`, then `jmp` back to `l`, and `drop`.
+    simp only [stmt, List.append_assoc, At.append] at hA
+    obtain ⟨l, hn, _, ⟨hdup, hjz, hpush, hsub, rfl⟩, m, hc, hjmp, hdrop, rfl⟩ := hA
     have := hc.length
     simp only [Stmt.depth] at hd
     -- The loop at `l` with the counter `v` on the stack runs `c` `v.toNat` times.
@@ -549,7 +507,8 @@ theorem stmt_correct {tbl : Table} {env : List (St → St)} (hP : Procs rom tbl 
         Option.getD_none, id]
       exact Spec.zero
     | some proc =>
-      obtain ⟨hcall, hdrop, rfl⟩ := At.call hf hA
+      simp only [stmt, hf] at hA
+      obtain ⟨hcall, hdrop, rfl⟩ := hA
       simp only [Stmt.depth, hf] at hd
       exact hP.2 f _ _ hf hcall hd ≫ drop_ok hdrop (by omega)
 
@@ -597,22 +556,16 @@ theorem procs_correct (ps : List Stmt) {tbl : Table} {env : List (St → St)} {a
 
 /-! ## The program -/
 
-/-- The ROM has the code of the program from the address 0. Each address of the code is below
-2048, thus bit 11 of `pc` has no effect. The proof is an induction on the code after `pre`. -/
+/-- The ROM has the code of the program from the address 0. The proof is `At.ofGet`. Each address
+`i` of the code is below 2048, thus bit 11 of `pc` has no effect, and `decode_rom` gives the
+instruction `i` of the code. -/
 theorem At.program (p : Asm.Program) :
     At (fun pc => p.rom (pc.setWidth 11)) 0 p.code p.code.length := by
-  suffices ∀ c pre, pre ++ c = p.code →
-      At (fun pc => p.rom (pc.setWidth 11)) pre.length c p.code.length from this p.code [] rfl
-  intro c
-  induction c with
-  | nil => intro pre h; simp at h; simp [At, h]
-  | cons i c ih =>
-    intro pre h
-    refine ⟨?_, by simpa using ih (pre ++ [i]) (by simp [← h])⟩
-    have hlt : pre.length < 2048 := by
-      have := p.fits; rw [← h] at this; simp [Asm.romSize] at this; omega
-    rw [Asm.Program.decode_rom, ← h]
-    simp [Nat.mod_eq_of_lt hlt]
+  have hfit : p.code.length ≤ 2048 := p.fits
+  have h := At.ofGet (rom := fun pc => p.rom (pc.setWidth 11)) (a := 0) (c := p.code) fun i hi => by
+    rw [Asm.Program.decode_rom]
+    simp [Nat.mod_eq_of_lt (show i < 2048 by omega), hi]
+  simpa using h
 
 /-- A compiled program has the code `code P`, and `setup` and `loop` need at most 255 stack
 words. -/
@@ -649,24 +602,38 @@ source state `s`. If `I` holds for the first frame, and each frame at `T` gives 
 with the input word `x T`, then there are times `t k`, one for each frame `k`, with the input
 words `x (t k)`. The state of the first frame does not depend on the input words.
 
-The proof builds the frames by recursion: a frame is a time, a state, and a proof of `I`. `next`
-picks the later time from `h` with `Classical.choose`. -/
+The proof has three steps. `nxt T s` is a later time from `h` if `I T s` holds, with
+`Classical.choose`. `fr k` is the time and the state of frame `k`, by recursion on `k` with `nxt`
+and with the source step. Then two inductions on `k` show that `I` holds at each frame, and that
+the state of frame `k` is `P.state`. -/
 theorem frames {I : Nat → St → Prop} (P : Program) (x : Nat → Word)
     (h₀ : ∃ T, I T (P.state (fun _ => 0) 0))
     (h : ∀ T s, I T s →
       ∃ T', T < T' ∧ I T' (P.loop.exec P.env { s with mem := upd s.mem P.key (x T) })) :
     ∃ t : Nat → Nat, (∀ k, t k < t (k + 1)) ∧ ∀ k, I (t k) (P.state (fun i => x (t i)) k) := by
-  let next (q : {q : Nat × St // I q.1 q.2}) : {q : Nat × St // I q.1 q.2} :=
-    ⟨(Classical.choose (h _ _ q.2), _), (Classical.choose_spec (h _ _ q.2)).2⟩
-  let F (k : Nat) := Nat.repeat next k ⟨(Classical.choose h₀, _), Classical.choose_spec h₀⟩
-  -- The state of frame `k` is `P.state`, by induction on `k`.
-  have e : ∀ k, (F k).1.2 = P.state (fun i => x (F i).1.1) k := by
+  -- `classical` makes `I T s` decidable for the `if` of `nxt`.
+  classical
+  -- The source state after the frame that starts at the time `T` in the state `s`.
+  let step (T : Nat) (s : St) : St := P.loop.exec P.env { s with mem := upd s.mem P.key (x T) }
+  -- A later time, if `I T s` is true. The proof does not use the value 0 of the `else` branch.
+  let nxt (T : Nat) (s : St) : Nat := if hI : I T s then Classical.choose (h T s hI) else 0
+  have hnxt : ∀ T s, I T s → T < nxt T s ∧ I (nxt T s) (step T s) := fun T s hI => by
+    simp only [nxt, hI, ↓reduceDIte]; exact Classical.choose_spec (h T s hI)
+  -- The time and the state of frame `k`.
+  let fr (k : Nat) : Nat × St :=
+    Nat.repeat (fun q => (nxt q.1 q.2, step q.1 q.2)) k
+      (Classical.choose h₀, P.state (fun _ => 0) 0)
+  have hI : ∀ k, I (fr k).1 (fr k).2 := by
+    intro k
+    induction k with
+    | zero => exact Classical.choose_spec h₀
+    | succ k ih => exact (hnxt _ _ ih).2
+  have e : ∀ k, (fr k).2 = P.state (fun i => x (fr i).1) k := by
     intro k
     induction k with
     | zero => rfl
-    | succ k ih => show P.loop.exec P.env _ = _; rw [ih]; rfl
-  exact ⟨fun k => (F k).1.1, fun k => (Classical.choose_spec (h _ _ (F k).2)).1,
-    fun k => e k ▸ (F k).2⟩
+    | succ k ih => show step _ _ = _; rw [ih]; rfl
+  exact ⟨fun k => (fr k).1, fun k => (hnxt _ _ (hI k)).1, fun k => e k ▸ hI k⟩
 
 /-- The correctness of the compiler. Let `P` compile to `p`, let `x` be the input stream, and let
 `M j` be the machine state after `j` instructions. Then there are strictly increasing times `t k`
@@ -694,7 +661,10 @@ theorem compile_correct (P : Program) (p : Asm.Program) (hc : compile P = .ok p)
   obtain ⟨hcode, hd⟩ := compile_ok hc
   have hA : At rom 0 (code P) (code P).length := hcode ▸ At.program p
   simp only [code, List.append_assoc, At.append] at hA
-  obtain ⟨_, ⟨hjmp, rfl⟩, A, hps, L, hsetup, _, ⟨hpush, hlw, hswa, rfl⟩, E, hloop, hback, -⟩ := hA
+  -- The `jmp` at 0, the procedures from 1 to `A`, and `setup` from `A` to the frame loop `L`.
+  obtain ⟨_, ⟨hjmp, rfl⟩, A, hps, L, hsetup, hframe⟩ := hA
+  -- The frame loop: `push 0x403`, `lw`, `swa key` at `L`, `loop` to `E`, and the jump back.
+  obtain ⟨_, ⟨hpush, hlw, hswa, rfl⟩, E, hloop, hback, -⟩ := hframe
   rw [Nat.zero_add] at hps
   have hL : L = loopAddr P := by rw [hsetup.length, hps.length]; simp [loopAddr]
   have hE := hloop.length
@@ -761,5 +731,22 @@ theorem compile_computer (P : Program) (p : Asm.Program) (hc : compile P = .ok p
     exact Hw.run_computer p.rom x c j hp fun i _ => by rw [hs]; exact hok i
   rw [e]
   exact h
+
+/-- The correctness of the compiler on the computer from `Hw.Computer.start`, the start state of
+the module `machine`: each register and each word is 0. The statement is the statement of
+`compile_computer` for this state, and its only premise is that `P` compiles to `p`.
+
+The proof is one line, because `Hw.Computer.start` satisfies the two start premises of
+`compile_computer`. Its phase is `false`, thus the first cycle is a fetch cycle, and `rfl` proves
+it. `Hw.Computer.start_abs` gives the ISA start state. -/
+theorem compile_start (P : Program) (p : Asm.Program) (hc : compile P = .ok p) (x : Nat → Word) :
+    let rom : PAddr → Word := fun pc => p.rom (pc.setWidth 11)
+    let M : Nat → State := fun j =>
+      (Hw.Computer.run Hw.Computer.fn p.rom x Hw.Computer.start (2 * j)).abs
+    ∃ t : Nat → Nat, (∀ k, t k < t (k + 1)) ∧ (∀ j, StackOk 255 rom dataWords (M j)) ∧
+      ∀ k, let s := P.state (fun i => x (2 * t i + 1)) k
+        (M (t k)).pc = .ofNat 12 (loopAddr P) ∧
+          (∀ a : Addr, (M (t k)).ram (a.setWidth 16) = s.mem a) ∧ log rom M (t k) = s.out :=
+  compile_computer P p hc x _ rfl Hw.Computer.start_abs
 
 end Compile
