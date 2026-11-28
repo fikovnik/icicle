@@ -1,4 +1,4 @@
-import Hw
+import Hw.Computer
 
 /-!
 # Circuit tests

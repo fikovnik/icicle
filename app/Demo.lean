@@ -1,30 +1,28 @@
-import Asm
-import Isa.Ports
-import Isa.Stack
+import Sw.Asm
+import IsaPorts
 import Verilog.Board
 
 /-!
 # Board test program
 
-This program tests the display and buttons:
+The program tests the display and the buttons:
 
-1. It initializes the ILI9341 display: software reset, sleep out, orientation, pixel format,
-   and display on, each with its required delay.
-2. It clears the screen to black and draws a blue rectangle at the center. LED1 turns on at the
-   first command to show that the program is running.
+1. It initializes the ILI9341 display: software reset, sleep out, orientation, pixel format, and
+   display on, each with its delay.
+2. It clears the screen to black and draws a blue rectangle at the center. LED1 is on from the
+   first command to show that the program runs.
 3. In each frame of an infinite loop, UP, DOWN, LEFT, and RIGHT move the rectangle by 5 pixels.
-   It stops at each screen edge. Each move fills the old rectangle with black and draws the new
-   one, then the frame waits 20 ms. `BUT1`, `BUT2`, and LED2 are unused.
+   It stops at each screen edge. A move fills the old rectangle with black and draws the new one.
+   Then the frame waits 20 ms. The program does not use `BUT1`, `BUT2`, or LED2.
 
-The computer has no serial transmitter, so the program bit-bangs each bit through the port
-words in `Isa/Ports.lean`. The display samples `mosi` on each rising edge of `sck`, bit 7
-first. It samples `dc` on the last bit of each byte (0 for command, 1 for data), and `cs` stays
-0. A pixel takes 147 instructions, so at 25 MHz the black screen takes 0.9 s and a move takes
-14 ms.
+The computer has no serial transmitter: the program bit-bangs each bit through the port words in
+`IsaPorts.lean`. The display samples `mosi` at each rising edge of `sck`, bit 7 first. It samples
+`dc` with the last bit of a byte: 0 is a command, and 1 is data. `cs` stays 0. One pixel takes
+147 instructions. At 25 MHz, the full black screen takes 0.9 s, and one move takes 14 ms.
 
 Data words 0 and 1 hold the rectangle corner `(x, y)`, and words 2 and 3 hold its size. Words 4
-and 5 hold the high and low bytes of its color. Words 6 and 7 hold the corner after a frame
-move.
+and 5 hold the high and low bytes of its color. Words 6 and 7 hold the updated corner after a
+frame move.
 -/
 
 namespace Demo

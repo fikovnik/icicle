@@ -1,5 +1,5 @@
-import Hw
-import Asm
+import Hw.Computer
+import Sw.Asm
 import Demo
 import Snake
 import Bench

@@ -1,5 +1,5 @@
-import Compile
-import Isa.Ports
+import Sw.Compiler
+import IsaPorts
 
 /-! # Test harness
 
@@ -7,7 +7,7 @@ The harness runs a core-language program in two ways on the same input words:
 
 * Source run: `CoreLang.Program.state`, frame by frame.
 * Machine run: the compiled program on `Isa.Ports.step`. A frame starts when `pc` reaches the
-  frame loop at `Compile.loopAddr`.
+  frame loop at `Compiler.loopAddr`.
 
 At each frame start, the port writes so far and RAM below `0x400` must agree. The display model
 consumes the source-run port writes. The language and Snake tests use this harness, and
@@ -74,7 +74,7 @@ structure Screen where
   (ctl mosi sck : Word := 0)
 
 /-- After each port write, the display samples the pins: `ctl` bit 0, `mosi` bit 7, and `sck`
-bit 0, as in `Isa.Ports.pins`. -/
+bit 0, as in `pins` in `test/DemoTest.lean`. -/
 def Screen.write (s : Screen) : Port × Word → Screen
   | (p, v) =>
     let s := match p with
@@ -140,7 +140,7 @@ def Mach.run (rom : PAddr → Word) (stop : Nat) (x : Word) : Nat → Mach → M
 
 /-- The ROM of the compiled program, as an array. -/
 def rom (P : CoreLang.Program) : Except String (PAddr → Word) := do
-  let a := ((← Compile.compile P).code.map Isa.encode).toArray
+  let a := ((← Compiler.compile P).code.map Isa.encode).toArray
   return fun pc => a.getD pc.toNat 0
 
 /-! ## The comparison -/
@@ -158,7 +158,7 @@ instruction count per frame. -/
 def check (P : CoreLang.Program) (keys : Nat → Word) (n : Nat) (shots : List Nat)
     (pic : Display → String) (fuel := 10000000) : Except String Result := do
   let rom ← rom P
-  let stop := Compile.loopAddr P
+  let stop := Compiler.loopAddr P
   let mut src := start P
   let mut m : Mach := Mach.run rom stop 0 fuel {}
   let mut scr : Screen := {}
@@ -188,7 +188,7 @@ structure Frames where
 def frames (P : CoreLang.Program) (keys : Nat → Word) (n : Nat) (fuel := 100000000) :
     Except String Frames := do
   let rom ← rom P
-  let stop := Compile.loopAddr P
+  let stop := Compiler.loopAddr P
   let mut m := Mach.run rom stop 0 fuel {}
   let mut r : Frames := ⟨[m.steps], 0, m.out.reverse⟩
   for k in [0:n + 1] do
