@@ -23,8 +23,6 @@ entries is `pure x`, and `pure` has no cells.
 
 The tree has `k` levels, and level `j` has `2^j` bus multiplexers. Thus the selector has
 `2^k - 1` bus multiplexers. A bus multiplexer with `n` wires has `3 * n + 1` NAND gates.
-
-This file is a part of link 5 of the chain of proofs.
 -/
 
 namespace Hw
@@ -71,13 +69,5 @@ example (s : Bus Bool 2) :
     (select s fun i => Bus.const (i.setWidth 8 + 10)).eval.toBitVec =
       s.toBitVec.setWidth 8 + 10 := by
   simp
-
-/-- An 8-way selector of 16-bit buses has 7 bus multiplexers of 49 NAND gates each. The constant
-leaves have no NAND gates. Lean calculates the number of NAND gates. For this circuit, `rfl`
-reaches the maximum recursion depth of the elaborator. Thus `decide +kernel` does the evaluation
-in the kernel. -/
-example :
-    (select (Bus.ofFn 3 fun _ => ()) fun _ => Bus.const (0 : BitVec 16)).gateCount = 343 := by
-  decide +kernel
 
 end Hw

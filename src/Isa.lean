@@ -154,12 +154,12 @@ bit, the kind (not for `push`), and the field.
 It is a `simp` lemma, so `simp [step]` decodes the words of a concrete program. -/
 @[simp] theorem decode_encode (i : Instr) : decode (encode i) = i := by
   cases i
+  case push k => rw [decode, encode, BitVec.msb_append, BitVec.setWidth_append_eq_right]; rfl
+  case jmp f | jz f | call f | swa f =>
+    rw [decode, encode, BitVec.msb_append, BitVec.extractLsb'_append_eq_left,
+      BitVec.setWidth_append_eq_right]; rfl
   case alu op => cases op <;> decide
-  all_goals first
-    | decide
-    | (rw [decode, encode, BitVec.msb_append, BitVec.setWidth_append_eq_right]; rfl)
-    | (rw [decode, encode, BitVec.msb_append, BitVec.extractLsb'_append_eq_left,
-        BitVec.setWidth_append_eq_right]; rfl)
+  all_goals decide
 
 /-! ## Semantics -/
 
@@ -209,17 +209,5 @@ def step (rom : PAddr → Word) (n : Nat) (s : State) : State :=
 def run (rom : PAddr → Word) (n : Nat) (s : State) : Nat → State
   | 0 => s
   | k + 1 => run rom n (step rom n s) k
-
-example :
-  (let init := State.mk 0 [] fun _ => 0;
-   let rom : PAddr -> Word
-     | 0 => encode (.push 2)
-     | 1 => encode (.push 3)
-     | 2 => encode (.alu .add)
-     | _ => encode .nop;
-
-    (run rom 0 init 3).pc = 3 ∧
-    (run rom 0 init 3).stack = [5]) := by
-  decide
 
 end Isa

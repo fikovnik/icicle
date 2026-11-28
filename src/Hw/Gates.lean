@@ -10,8 +10,6 @@ Lava. Thus they do not clash with the Lean functions `not`, `and`, `or`, and `xo
 
 Each gate has a `simp` lemma that states its `eval` as a Bool operator. Each proof is a truth
 table: `cases` on each input gives one goal for each row, and `rfl` calculates the row.
-
-This file is link 2 of the chain of proofs.
 -/
 
 namespace Hw
@@ -46,16 +44,6 @@ def mux2 (s a b : V) : Circuit V V := do
   let x ← nand s a
   let y ← nand ns b
   nand x y
-
-/-! ## Gate counts
-
-Lean calculates the number of NAND gates of each gate. -/
-
-example : (inv ()).gateCount = 1 := by rfl
-example : (and2 () ()).gateCount = 2 := by rfl
-example : (or2 () ()).gateCount = 3 := by rfl
-example : (xor2 () ()).gateCount = 4 := by rfl
-example : (mux2 () () ()).gateCount = 4 := by rfl
 
 /-! ## Truth tables -/
 

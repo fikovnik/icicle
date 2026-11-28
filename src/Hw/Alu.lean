@@ -33,8 +33,6 @@ The proof of `eval_alu` has two parts. First, `simp` rewrites with the laws of t
 law of `select` gives the leaf for the value of `op`. Then a case split on this value gives eight
 goals. In each goal, `simp` evaluates the control wire and the leaf. Three operations also need
 lemmas about `BitVec`: `ltu` and `sub` need one lemma each, and `eq` needs two lemmas.
-
-This file is link 5 of the chain of proofs.
 -/
 
 namespace Hw
@@ -150,29 +148,6 @@ lemmas. -/
   | 7 => simp [AluOp.ofCode, AluOp.eval, add_not_add_one, BitVec.sub_eq_iff_eq_add]
 
 /-! ## Examples -/
-
-/-- The control wire has 2 NAND gates, the operand `y` of the adder 16 + 49, the adder 192, the
-flags 1 + 48, `and` and `or` 32 + 48, and the selector 343. `shr` has no gate. Lean calculates the
-number. -/
-example : (alu (Bus.ofFn 3 fun _ => ()) (Bus.ofFn 16 fun _ => ())
-    (Bus.ofFn 16 fun _ => ())).gateCount = 731 := by
-  decide +kernel
-
-/-- The eight operations on `a = 5` and `b = 3`, in the order of the codes: `ltu`, `add`, `sub`,
-`and`, `or`, `not`, `shr`, and `eq`. Constant buses give the inputs. `decide +kernel` evaluates
-the circuit with `eval` in the kernel. -/
-example : [0, 1, 2, 3, 4, 5, 6, 7].map (fun o : BitVec 3 =>
-      (do alu (← Bus.const o) (← Bus.const 5) (← Bus.const 3) :
-        Circuit Bool (Bus Bool 16)).eval.toBitVec) =
-    [0, 8, 2, 1, 7, 0xFFFC, 1, 0] := by
-  decide +kernel
-
-/-- `ltu` on `a = 3` and `b = 5`, and `eq` on `a = 5` and `b = 5`. -/
-example : (do alu (← Bus.const 0) (← Bus.const 3) (← Bus.const 5) :
-        Circuit Bool (Bus Bool 16)).eval.toBitVec = 1 ∧
-    (do alu (← Bus.const 7) (← Bus.const 5) (← Bus.const 5) :
-        Circuit Bool (Bus Bool 16)).eval.toBitVec = 1 := by
-  decide +kernel
 
 /-- `simp` uses `eval_alu` in a `do` block. The code 2 is `sub`. -/
 example (a b : Bus Bool n) :

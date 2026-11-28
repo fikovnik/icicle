@@ -27,8 +27,6 @@ The zero test does not use the primitives. In `mapM` and `zipWithM`, each output
 one bit. The zero test has one output wire, and it depends on all the bits: a chain of AND gates
 propagates the result from one bit to the next bit. Thus `isZero` recurses on the bus, and its
 proof is an induction.
-
-This file is link 3 of the chain of proofs.
 -/
 
 namespace Hw

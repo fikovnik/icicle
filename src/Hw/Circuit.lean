@@ -13,8 +13,8 @@ differently:
 
 * `V := Bool`: a wire is its value. `Circuit.eval` simulates the circuit.
 * `V := Unit`: a wire carries no data. `Circuit.gateCount` counts the NAND gates.
-* `V := String` (in `Verilog.lean`): a wire is its Verilog net name. The printer emits the cells
-  as Verilog.
+* `V := String` (in `tools/Verilog/Printer.lean`): a wire is its Verilog net name. The printer
+  emits the cells as Verilog.
 
 Parametricity: a circuit must not inspect its wires. Thus a circuit definition takes no instance
 argument over `V`, for example `[DecidableEq V]`, and no function from wires to data, for example
@@ -23,8 +23,6 @@ proofs are about.
 
 The proofs are about `eval`. The `simp` lemmas in this file rewrite the `eval` of a `do` block to
 a Bool expression.
-
-This file is link 1 of the chain of proofs.
 -/
 
 namespace Hw

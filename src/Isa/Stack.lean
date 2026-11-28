@@ -23,8 +23,6 @@ The file has three parts:
 
 The file has no lemma for each instruction. `step` is a function, thus Lean evaluates one
 instruction on a stack of known shape. The `example` at the end shows this.
-
-This file gives the premise of link 6 of the chain of proofs.
 -/
 
 namespace Isa

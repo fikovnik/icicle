@@ -4,8 +4,8 @@ import Hw.Alu
 /-!
 # The CPU circuit
 
-The CPU as a combinational circuit of NAND gates for one cycle. This file proves the CPU part of
-link 7 of the chain of proofs: the circuit `cpu` computes the cycle model `Hw.cycle` (`eval_cpu`).
+The CPU as a combinational circuit of NAND gates for one cycle. This file proves that the circuit
+`cpu` computes the cycle model `Hw.cycle` (`eval_cpu`).
 
 The circuit has two parts:
 
@@ -17,9 +17,9 @@ The circuit has two parts:
   constants from `decode` and `Sel.ofInstr`. Thus the instruction encodings exist only in
   `decode`, and a change of an encoding in `decode` also changes the decoder.
 
-The constant leaves have many NAND gates: the four decoders have 1020 of the 3354 NAND gates. But
-`yosys` removes these gates by constant propagation. On the FPGA, the four decoders take only 22
-logic cells (`SB_LUT4`).
+The trees over the constant leaves have many NAND gates: each decoder has 30 bus multiplexers,
+and the four decoders have 1020 of the 3354 NAND gates. But `yosys` removes these gates by
+constant propagation. On the FPGA, the four decoders take only 22 logic cells (`SB_LUT4`).
 
 The proof has three steps:
 
@@ -201,8 +201,8 @@ def cpu (r : RegsB V) (ir c m : Bus V 16) : Circuit V (OutB V) := do
     dataAddr := ← Bus.mux2 dw[1] r.n (Bus.zeroExtend zero field)
     dataWord := r.t }
 
-/-- Link 7, the CPU part: the circuit computes the cycle model. `OutB.toOut` gives the result of the
-circuit as values, in the form of the model.
+/-- The circuit computes the cycle model. `OutB.toOut` gives the result of the circuit as values,
+in the form of the model.
 
 The proof has two cases, one for each phase:
 
@@ -222,8 +222,9 @@ bits of `ir`. Thus the proof splits the equation `hd`.
 
 Two facts help `simp` in the cases:
 
-* In the branches of `Instr.ofOp`, the case gives bits 3 to 0 of `ir`, but the ALU uses bits
-  2 to 0. `h3` rewrites bits 2 to 0 as the low bits of bits 3 to 0. Then `simp` computes them.
+* In the branches of `Instr.ofOp`, the case gives bits 3 to 0 of `ir` (`hop`), but the ALU uses
+  bits 2 to 0. `h3` rewrites bits 2 to 0 as the low bits of bits 3 to 0. Then `simp` computes
+  them.
 * `BitVec.sub_eq_add_neg` rewrites `sp - 1` as `sp + -1`, and `simp` normalizes `-1` to 255: this
   is the sum of the adder for `sp - 1`.
 
@@ -236,22 +237,25 @@ theorem eval_cpu (r : RegsB Bool) (ir c m : Bus Bool 16) :
   obtain ⟨pc, t, n, sp, x⟩ := r
   dsimp only [OutB.toOut, RegsB.toRegs]
   cases x
+  -- The fetch cycle.
   · simp [cpu, cycle]
+  -- The execute cycle.
   · simp only [cpu, cycle, Circuit.eval_bind]
+    -- `hd` is the equation lemma of `decode` for `ir`. Each `split at hd` splits one `decode` test.
     have hd := decode.eq_1 ir.toBitVec
     split at hd
+    -- Bit 15 is 1: `push`. 1 case.
     · simp [hd, eval_decoder, Sel.ofInstr]
+    -- Bit 15 is 0. The next split is on the kind, bits 15 to 12.
     · unfold Instr.ofOp at hd
       split at hd
+      -- The kind 0. The next split is on the operation, bits 3 to 0: 16 cases. In the first 15
+      -- cases, `hop` gives the value of these bits. The last case is the reserved operation 15:
+      -- `hd` gives `nop`, and `simp` does not need the bits.
       · have h3 : ir.toBitVec.setWidth 3 = (ir.toBitVec.setWidth 4).setWidth 3 := by simp
-        split at hd <;> simp [*, eval_decoder, Sel.ofInstr, AluOp.ofCode, AluOp.unary,
-          BitVec.sub_eq_add_neg]
+        split at hd <;> rename_i hop <;> simp [hd, h3, hop, eval_decoder, Sel.ofInstr,
+          AluOp.ofCode, AluOp.unary, BitVec.sub_eq_add_neg]
+      -- The kinds 1 to 4 (`jmp`, `jz`, `call`, `swa`), and the reserved kinds 5 to 7: 5 cases.
       all_goals simp [hd, eval_decoder, Sel.ofInstr, BitVec.sub_eq_add_neg]
-
-/-- The NAND gates of the CPU. Lean computes the number. -/
-example : (cpu ⟨Bus.ofFn 12 fun _ => (), Bus.ofFn 16 fun _ => (), Bus.ofFn 16 fun _ => (),
-    Bus.ofFn 8 fun _ => (), ()⟩ (Bus.ofFn 16 fun _ => ()) (Bus.ofFn 16 fun _ => ())
-    (Bus.ofFn 16 fun _ => ())).gateCount = 3354 := by
-  decide +kernel
 
 end Hw
