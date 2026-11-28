@@ -1,10 +1,10 @@
-import CoreLang
+import Sw.CoreLang
 
 /-! # The language
 
-The language extends the core language (`CoreLang.lean`) with names, operators, `for`, and
+The language extends the core language (`Sw/CoreLang.lean`) with names, operators, `for`, and
 functions with parameters and a result. It has no semantics of its own: `lower` translates a program
-to the core language, and this translation defines the semantics. The parser (`Lang/Parser.lean`)
+to the core language, and this translation defines the semantics. The parser (`Sw/LangParser.lean`)
 builds a `Program` of this file from a text.
 
 * A name denotes a constant, a variable, a port, or a function. Each variable is statically

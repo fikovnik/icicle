@@ -1,10 +1,11 @@
 import Isa
-import Isa.Ports
+import IsaPorts
 
 /-! # The core language
 
 The source language of the compiler, and its semantics. The compiler proof is about this language.
-The language (`Lang.lean`) adds names and operators, and it lowers each program to this language.
+The language (`Sw/Lang.lean`) adds names and operators, and it lowers each program to this
+language.
 
 * One type: the 16-bit word. A condition is true if it is not 0.
 * A variable is a RAM address below `0x400`. `load i` reads the RAM at `i` modulo 1024.

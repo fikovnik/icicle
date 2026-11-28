@@ -1,4 +1,4 @@
-import CoreLang
+import Sw.CoreLang
 
 /-! # The printer of the core language
 

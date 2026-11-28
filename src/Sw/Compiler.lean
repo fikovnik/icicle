@@ -1,19 +1,19 @@
-import Asm
-import CoreLang
+import Sw.Asm
+import Sw.CoreLang
 
 /-! # The compiler
 
-`compile` translates a program of the core language (`CoreLang.lean`) to a program for the ROM.
+`compile` translates a program of the core language (`Sw/CoreLang.lean`) to a program for the ROM.
 The code of an expression pushes its value. The code of a statement leaves the stack unchanged.
 Each jump is relative, thus each code block is position-independent. Only `call` has an absolute
 address.
 
 The stack has 255 words. `Expr.depth` and `Stmt.depth` give the maximum number of words that a
 code block adds to the stack, and `compile` gives an error if a program can need more. The proof
-is in `Compile/Correct.lean`, and the tests are in `test/CompileTest.lean`.
+is in `Sw/CompilerCorrect.lean`, and the tests are in `test/CompilerTest.lean`.
 -/
 
-namespace Compile
+namespace Compiler
 open Isa CoreLang
 
 /-- The procedure table: for each procedure, its address and the maximum number of words that a
@@ -50,7 +50,7 @@ def stmt (tbl : Table) : Stmt → List Instr
     | some (a, _) => [.call (.ofNat 12 a), .drop]
     | none => []
 
-end Compile
+end Compiler
 
 /-! The two depth functions are in the namespace `CoreLang`, thus a proof can use the dot notation
 `e.depth` for an expression `e`. -/
@@ -65,7 +65,7 @@ def Expr.depth : Expr → Nat
   | .shl e => max e.depth 2
 
 /-- The maximum number of words that the code of `s` adds to the stack. -/
-def Stmt.depth (tbl : Compile.Table) : Stmt → Nat
+def Stmt.depth (tbl : Compiler.Table) : Stmt → Nat
   | .skip => 0
   | .set _ e | .out _ e => e.depth
   | .store i e => max (max i.depth 2) (e.depth + 1)
@@ -78,7 +78,7 @@ def Stmt.depth (tbl : Compile.Table) : Stmt → Nat
 
 end CoreLang
 
-namespace Compile
+namespace Compiler
 open Isa CoreLang
 
 /-- The code of the procedures `ps` from the address `a`, and the table of all procedures. `tbl`
@@ -111,4 +111,4 @@ def compile (P : Program) : Except String Asm.Program :=
   if max (P.setup.depth tbl) (P.loop.depth tbl) ≤ 255 then Asm.Program.ofCode (code P)
   else .error "the program can need more than 255 stack words"
 
-end Compile
+end Compiler
