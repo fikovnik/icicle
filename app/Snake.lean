@@ -1,6 +1,7 @@
+import Compile
 import Lang.Parser
-import Lang.Library
-import Lang.Harness
+import Library
+import Verilog.Board
 
 /-! # Snake
 
@@ -9,8 +10,8 @@ lowers it to the core language, and `Compile.compile` compiles the result to the
 text is a function of a configuration: the board and the tests run the same game on screens of
 different sizes.
 
-The file also gives the data of the board test bench: the bytes that the display must receive,
-and the button presses. `Emit.lean` emits the test bench. The tests are in `Snake/Test.lean`.
+The game has no end state. If the snake fills each free cell, `place_food` finds no free cell and
+puts the food on a wall or on the snake.
 -/
 
 namespace Snake
@@ -31,11 +32,11 @@ structure Config where
 def Config.width (c : Config) : Nat := c.cols <<< c.shift
 def Config.height (c : Config) : Nat := c.rows <<< c.shift
 
-/-- The board executes 12.5 million instructions per second (25 MHz, 2 cycles per instruction),
-so one millisecond is 12500 instructions. One inner-loop iteration of `wait` takes 10
-instructions, and the outer loop adds 16 instructions per millisecond (measured in
-`Snake/Test.lean`). -/
-def boardTurns : Nat := 1250
+/-- Inner loop iterations of `wait` for one millisecond. `Hw.Board.kHz` is the number of clock
+cycles in one millisecond. Each instruction takes 2 cycles, and one iteration takes 10
+instructions, or 20 cycles total. The outer loop adds 16 instructions to each millisecond
+(measured in `test/Measure.lean`). -/
+def boardTurns : Nat := Hw.Board.kHz / 20
 
 /-- The full screen of 320 x 240 pixels: 20 x 15 cells of 16 x 16 pixels. -/
 def board : Config :=
@@ -188,42 +189,5 @@ def core (c : Config) : Except String CoreLang.Program := program c >>= Lang.low
 
 /-- The program for the ROM. -/
 def rom (c : Config) : Except String Asm.Program := core c >>= Compile.compile
-
-/-! ## Board test bench input
-
-`Emit.lean` emits a test bench that runs the `sim` ROM on the Verilog module `board` with
-`benchTaps`. The bench compares every byte on the SPI pins against the bytes from the machine
-run `bench`. Because the Verilog simulator is slow, the bench covers only `setup` and
-`benchFrames` frames, with four moves. -/
-
-/-- The taps of the bench: DOWN at frame 2, and RIGHT at frame 5. The input word of a frame has
-UP 4, RIGHT 8, DOWN 16, and LEFT 32. -/
-def benchTaps : List (Nat × Word) := [(2, 16), (5, 8)]
-
-def benchFrames : Nat := 8
-
-/-- The button pin of a tap. -/
-def pin : Word → String
-  | 4 => "BTN_UP" | 8 => "BTN_RIGHT" | 16 => "BTN_DOWN" | 32 => "BTN_LEFT" | _ => ""
-
-/-- Button presses for the test bench: a pin and an instruction duration for each segment, in
-`Hw.Board.bench` format. `reads` records the instruction index of each frame read, and the
-bench stops after `stop` instructions. A tap at frame `k` holds its button from the midpoint of
-reads `k - 1` and `k` to the midpoint of reads `k` and `k + 1`. As a result, small board delays
-(for example, from synchronizers) have no effect. -/
-def presses (reads : List Nat) (stop : Nat) : List (String × Nat) :=
-  let mid (k : Nat) := (reads.getD (k - 1) 0 + reads.getD k 0) / 2
-  let (t, ps) := benchTaps.foldl (fun (t, ps) (k, w) =>
-    (mid (k + 1), ps ++ [("", mid k - t), (pin w, mid (k + 1) - mid k)])) (0, [])
-  ps ++ [("", stop - t)]
-
-/-- Expected display bytes and button presses for the test bench, from running `sim` on the
-machine up to the start of frame `benchFrames`. Frame `k` starts after `starts[k]`
-instructions. Its first instruction pushes the input-word address, and its second instruction
-reads that word. -/
-def bench : Except String (List (Bool × Nat) × List (String × Nat)) := do
-  let r ← Harness.frames (← core sim) (fun k => (benchTaps.lookup k).getD 0) benchFrames
-  let starts := (r.instrs.scanl (· + ·) 0).tail
-  return (Harness.bytes r.writes, presses (starts.map (· + 1)) (starts.getLastD 0))
 
 end Snake
