@@ -33,11 +33,12 @@ srcDir = "src"
 roots = ["Main"]
 
 # `App` holds the board programs: the `Demo` test program, the `Snake` game, and the language
-# `Library`. Each root is a file in `app/`.
+# `Library`. It also holds the `SnakeSpec` game specification and the `SnakeCorrect` proof
+# that the game meets the specification. Each root is a file in `app/`.
 [[lean_lib]]
 name = "App"
 srcDir = "app"
-roots = ["Demo", "Snake", "Library"]
+roots = ["Demo", "Snake", "Library", "SnakeSpec", "SnakeCorrect"]
 
 # `Verilog.+` matches each submodule of `Verilog`: the tools that emit Verilog text. These are the
 # printer, the modules, the machine, and the board. `Verilog` has no root file.
