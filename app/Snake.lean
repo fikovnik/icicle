@@ -1,6 +1,7 @@
 import Sw.Compiler
 import Sw.LangParser
 import Library
+import SnakeSpec
 import Verilog.Board
 
 /-! # Snake
@@ -10,24 +11,12 @@ lowers it to the core language, and `Compiler.compile` compiles the result to th
 The text is a function of a configuration: the board and the tests run the same game on screens
 of different sizes.
 
-The game has no end state. If the snake fills each free cell, `place_food` finds no free cell and
-puts the food on a wall or on the snake.
+If the snake fills the field, `place_food` finds no free cell, and the game is won. The screen
+becomes green, and the snake does not move again until a reset.
 -/
 
 namespace Snake
 open Isa (Word)
-
-/-- The parameters that differ between the board and the tests.
-
-* `cols` and `rows`: the field size in cells. `cols` is less than 32 and `rows` less than 16,
-  because a cell is `32 * row + column` in a grid of 512 words, and a step over an edge must land
-  on a wall.
-* `shift`: a cell has `2 ^ shift` x `2 ^ shift` pixels.
-* `speed`: the number of frames from one move to the next.
-* `pause`: the duration of `wait` in each frame, in milliseconds.
-* `turns`: the iterations of the inner loop of `wait` for one millisecond. -/
-structure Config where
-  (cols rows shift speed pause turns : Nat)
 
 def Config.width (c : Config) : Nat := c.cols <<< c.shift
 def Config.height (c : Config) : Nat := c.rows <<< c.shift
@@ -75,6 +64,7 @@ var tail
 var dir
 var turn
 var tick
+var won
 var random
 
 fun paint(c, k):
@@ -118,10 +108,17 @@ fun free_cell():
       if grid[c] != 0: c = (c + 1) & 511
   return c
 
+// place_food() puts the food on a free cell. If no cell is free, the snake fills the field: the
+// game is won, the screen becomes green, and won stops the moves.
 fun place_food():
   var f = free_cell()
-  grid[f] = FOOD
-  paint(f, RED)
+  if grid[f] == 0:
+    grid[f] = FOOD
+    paint(f, RED)
+  else:
+    won = 1
+    set_color(GREEN)
+    clear_screen()
 
 fun start():
   for i < 512:
@@ -140,23 +137,25 @@ fun start():
   tick = SPEED
   place_food()
 
-// move() moves the head into a free cell or into the food, else the game starts again. The
-// tail cell is not free: the head cannot follow the tail.
+// move() moves the head into a free cell, into the cell that the tail leaves, or into the food,
+// else the game starts again. If the head does not eat, the tail steps first. Thus the tail cell
+// is free before the head moves, and the head does not write over the mark of the tail.
 fun move():
   dir = turn
   var n = next(head, dir)
   var c = grid[n]
+  if c != FOOD:
+    var d = grid[tail] - 1
+    grid[tail] = 0
+    paint(tail, BLACK)
+    tail = next(tail, d)
+    c = grid[n]
   if c == 0 || c == FOOD:
     grid[head] = dir + 1
     head = n
     grid[n] = HEAD
     paint(n, GREEN)
     if c == FOOD: place_food()
-    else:
-      var d = grid[tail] - 1
-      grid[tail] = 0
-      paint(tail, BLACK)
-      tail = next(tail, d)
   else: start()
 
 fun setup():
@@ -176,7 +175,7 @@ fun loop(key):
   tick = tick - 1
   if tick == 0:
     tick = SPEED
-    move()
+    if won == 0: move()
   wait(PAUSE)
 "
 

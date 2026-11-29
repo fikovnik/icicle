@@ -50,7 +50,7 @@ inductive Expr where
   | op (o : AluOp) (a b : Expr)
   /-- `e + e`: the ALU has no left shift. -/
   | shl (e : Expr)
-deriving Repr
+deriving Repr, DecidableEq
 
 /-- A statement. It can change the memory, and it can add port writes to the state. -/
 inductive Stmt where
@@ -72,7 +72,7 @@ inductive Stmt where
   procedures before it: in its body, a call of procedure `k` or of a later procedure does nothing.
   A call of a procedure that does not exist also does nothing. -/
   | call (f : Nat)
-deriving Repr
+deriving Repr, DecidableEq
 
 /-- A program. The run is `setup` once, then an infinite sequence of frames. Each frame writes the
 input word to `key`, then runs `loop`. -/
@@ -86,7 +86,7 @@ structure Program where
   key : Addr
   /-- The statement of each frame. It runs after the write of the input word to `key`. -/
   loop : Stmt
-deriving Repr
+deriving Repr, DecidableEq
 
 /-- The state of a run: the memory, and the port writes, the newest first. -/
 structure St where

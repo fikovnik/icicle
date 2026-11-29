@@ -1,12 +1,14 @@
 import Sw.CompilerCorrect
 import Hw.Computer
+import SnakeCorrect
 
 /-!
 # The end-to-end theorem
 
 The compiled program on the computer circuit behaves as the source program does. This file
 composes the compiler proof (`Sw/`) with the hardware proof (`Hw/`). It is the only file that
-imports both.
+imports both. `snake_computer` adds the game proof (`app/SnakeCorrect.lean`): the game on the
+computer circuit follows the rules of the game.
 -/
 
 namespace Compiler
@@ -55,5 +57,33 @@ theorem compile_start (P : Program) (p : Asm.Program) (hc : compile P = .ok p) (
         (M (t k)).pc = .ofNat 12 (loopAddr P) ∧
           (∀ a : Addr, (M (t k)).ram (a.setWidth 16) = s.mem a) ∧ log rom M (t k) = s.out :=
   compile_computer P p hc x _ rfl Hw.Computer.start_abs
+
+-- The premise of `snake_computer` is about the game program that `emit` writes to the ROM.
+#guard (Snake.rom Snake.board).toOption.map (·.code) ==
+  (compile Snake.Correct.prog).toOption.map (·.code)
+
+/-- The game on the computer circuit follows the rules of the game (`app/SnakeSpec.lean`). `p` is
+the compiled program of `Snake.Correct.prog`, the game program for `board`. `M j` is the ISA state
+of the computer after `2 * j` clock edges from `Hw.Computer.start`, as in `compile_start`. Frame
+`i` reads the input word `x (2 * t i + 1)`. At time `t k`, the food is on a free cell of the
+field, and the grid in the RAM shows the game of the spec at frame `k`.
+
+The proof composes `compile_start` and `Snake.Correct.follows`. `compile_start` gives the frame
+times `t`, and at time `t k` the RAM below `0x400` equals the memory of the source run. `follows`
+gives the food cells, and the memory of the source run shows the game. -/
+theorem snake_computer (p : Asm.Program) (hc : compile Snake.Correct.prog = .ok p) (x : Nat → Word) :
+    let M : Nat → State := fun j =>
+      (Hw.Computer.run Hw.Computer.fn p.rom x Hw.Computer.start (2 * j)).abs
+    ∃ t : Nat → Nat, (∀ k, t k < t (k + 1)) ∧ ∃ foods : Nat → Snake.Spec.Cell, ∀ k,
+      let g := Snake.Spec.run Snake.board (fun i => x (2 * t i + 1)) foods k
+      g.FoodOk Snake.board ∧
+        Snake.Spec.Shows Snake.board Snake.Correct.grid (fun a => (M (t k)).ram (a.setWidth 16)) g := by
+  intro M
+  obtain ⟨t, ht, -, h⟩ := compile_start _ p hc x
+  obtain ⟨foods, hf⟩ := Snake.Correct.follows fun i => x (2 * t i + 1)
+  refine ⟨t, ht, foods, fun k => ?_⟩
+  have e : (fun a : Addr => (M (t k)).ram (a.setWidth 16)) =
+      (Snake.Correct.prog.state (fun i => x (2 * t i + 1)) k).mem := funext (h k).2.1
+  rw [e]; exact hf k
 
 end Compiler
