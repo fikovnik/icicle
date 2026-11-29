@@ -124,7 +124,10 @@ rewrites each zero test as a `Nat` division fact on `a`, for example `a / 2 ^ 10
 Then `omega` proves both equivalences. -/
 theorem eval_range (a : Bus Bool 16) : (range a).eval = (decide (a.toBitVec.toNat < 1024),
     decide (1024 ≤ a.toBitVec.toNat ∧ a.toBitVec.toNat < 1028)) := by
+  -- Split the pair into two `Bool` goals and turn each into a `Prop` equivalence for `omega`.
   refine Prod.ext ?_ ?_ <;> rw [Bool.eq_iff_iff] <;>
+    -- Rewrite the bit-slice zero tests as `Nat` division facts (`a / 2 ^ k % 2 ^ m = 0`). Then
+    -- `omega` closes both goals.
     simp [range, BitVec.toNat_eq, Nat.shiftRight_eq_div_pow] <;> omega
 
 /-- The circuit computes the model `Computer.cycle`. `OutB.toOut` converts the circuit outputs
@@ -155,17 +158,21 @@ The proof has five steps:
 theorem eval_computer (r : RegsB Bool) (io : BitVec 2 → Bus Bool 16) (x ir c m : Bus Bool 16) :
     (computer r io x ir c m).eval.toOut = Computer.cycle r.toRegs (fun i => (io i).toBitVec)
       x.toBitVec ir.toBitVec c.toBitVec m.toBitVec := by
-  -- Step 1.
+  -- Step 1. Distribute `eval` over the `do` block and rewrite both `range` tests as `Nat` bounds.
   simp only [computer, Circuit.eval_bind, eval_range]
-  -- Step 2.
+  -- Step 2. Name the multiplexed data input `M` so that `hm` can equate it to `Computer.data`
+  -- without re-evaluating it.
   generalize hM : (Bus.mux2 _ m _).eval = M
+  -- Name the adder output `S` and prove `S = sp - 1` as hypothesis `hs` for `eval_cpu`.
   generalize hS : (adder r.sp _ _).eval.snd = S
   have hs : S.toBitVec = r.sp.toBitVec - 1 := by simp [← hS, BitVec.sub_eq_add_neg]
+  -- Apply `eval_cpu` and abstract the CPU output as `o` so that step 4 unfolds `o` only once.
   have hcpu := eval_cpu r S ir c M hs
   generalize (cpu r S ir c M).eval = o at hcpu ⊢
   -- Step 3. One goal for each branch of `data`.
   have hm : Computer.data (fun _ => m.toBitVec) (fun i => (io i).toBitVec) r.toRegs.t =
       M.toBitVec := by
+    -- Restore the multiplexer expression for `M` and unfold `Computer.data` for the three ranges.
     simp only [← hM, RegsB.toRegs, Computer.data]
     by_cases h1 : r.t.toBitVec.toNat < 1024
     -- Data memory: both sides evaluate to `m`.
@@ -175,16 +182,18 @@ theorem eval_computer (r : RegsB Bool) (io : BitVec 2 → Bus Bool 16) (x ir c m
       · simp [h1, h2]
       -- Every other address: both sides evaluate to 0.
       · simp [h1, h2]
-  -- Step 4. One goal for each value of `dataWe`. After `simp`, only the port registers stay open.
+  -- Step 4. Unfold `Computer.cycle`. Substitute the data read (`hm`) and the CPU output (`hcpu`).
   rw [Computer.cycle, hm, ← hcpu]
+  -- Split on `o.dataWe` to reduce `Option.bind`. After `simp`, only the port registers stay open.
   cases hw : o.dataWe <;> simp [hw, hs, Computer.OutB.toOut, PortB.toPort, OutB.toOut,
     RegsB.toRegs]
-  -- Step 5. One goal for each of the four port registers.
+  -- Step 5. Compare the `io` functions at `i`. Split `i` into `0 | 1 | 2 | 3`, as in `computer`.
   -- No data write: `put none` leaves the port registers unchanged.
   case false =>
     funext i
     match i with | 0 | 1 | 2 | 3 => simp [put.eq_2]
-  -- Data write: the model writes port register `i` when the address is `1024 + i`.
+  -- Data write: `put_ite` rewrites the write as an `if`. `@eq_comm` turns the model condition
+  -- `0 = a` into `a = 0`, which is the `simp` form of the circuit test `0 ^^^ a = 0`.
   case true =>
     funext i
     match i with | 0 | 1 | 2 | 3 => simp [Computer.put_ite, @eq_comm _ 0#2]
@@ -197,8 +206,11 @@ the bus values. Each constant bus `(Bus.const w).eval` evaluates to `w` (`Bus.ev
 the same holds for the port registers. Then `simp` closes the goal. -/
 theorem Computer.fn_eq : Computer.fn = Computer.cycle := by
   funext r io x ir c m
+  -- Unfold `Computer.fn` and its local function `bus` so that `eval_computer` matches the goal.
   dsimp only [Computer.fn]
+  -- Replace the circuit evaluation with the word-level model `Computer.cycle`.
   rw [eval_computer]
+  -- Simplify `(Bus.const w).eval.toBitVec` to `w` on every input bus.
   simp [RegsB.toRegs]
 
 /-- From the start of a fetch cycle (`hp`), `2 * k` clock edges of the gate-level computer
@@ -221,13 +233,19 @@ theorem run_computer (rom : BitVec 11 → Word) (x : Nat → Word) (s : Computer
       (Ports.run (Computer.program rom) (fun i => x (2 * i + 1)) s.abs j)) :
     (Computer.run Computer.fn rom x s (2 * k)).abs =
       Ports.run (Computer.program rom) (fun i => x (2 * i + 1)) s.abs k := by
+  -- Replace the gate-level circuit `Computer.fn` with the word-level model `Computer.cycle`.
   rw [Computer.fn_eq]
+  -- Generalize `s` and `x` because each step advances the state and shifts `x` by two edges.
   induction k generalizing s x with
   | zero => rfl
   | succ k ih =>
     -- `obtain` destructures the conjunction from `tick_tick` and names both parts.
     obtain ⟨hstep, hphase⟩ := Computer.tick_tick rom (x 0) (x 1) s hp (hok 0 (by omega))
+    -- Unfold two edges on the left and one ISA step on the right. Then `← hstep` replaces the
+    -- next ISA state with the computer state.
     rw [Nat.mul_succ, Computer.run, Computer.run, Ports.run, ← hstep]
+    -- Apply `ih` from the new fetch state (`hphase`). Only the `StackOk` goal for the
+    -- remaining `k` steps stays open.
     apply ih _ _ hphase
     -- After the two edges, the precondition for instruction `j` is `hok` at `j + 1`.
     intro j hj

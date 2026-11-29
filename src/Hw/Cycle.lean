@@ -221,7 +221,9 @@ all memory words and port registers hold 0. As a result, `simp` collapses the `i
 `Main.lean` uses this theorem to show that the computer begins in the ISA start state. -/
 theorem start_abs : start.abs = ⟨0, [], fun _ => 0⟩ := by
   simp only [start, State.abs]
+  -- Split the equality into fields (`pc`, `stack`, and `ram`), and `take 0` closes `stack`.
   congr
+  -- Compare the data function at an arbitrary address `a` so `simp` reduces every branch to 0.
   funext a
   simp [data]
 
@@ -233,7 +235,9 @@ end Computer
 theorem length_below (stk : BitVec 8 → Word) (k : Nat) : (below stk k).length = k := by
   induction k with
   | zero => rfl
-  | succ k ih => rw [below, List.length_cons, ih]
+  | succ k ih =>
+    -- Unfold `below` once to expose a `cons`. Then `ih` gives the length of the remaining `k` words.
+    rw [below, List.length_cons, ih]
 
 /-- The ISA stack of `Computer.State.abs` has `sp` words (here `k` stands for `sp`). The list
 before `take` has `k + 2` words, so `take` keeps `k` words. `rw` rewrites the lengths, and `omega`
@@ -241,6 +245,7 @@ proves `min k (k + 1 + 1) = k`. Step 2 of `tick_tick` uses this lemma to simplif
 lengths in `hneeds` and `hdepth`. -/
 theorem length_stack (t n : Word) (stk : BitVec 8 → Word) (k : Nat) :
     ((t :: n :: below stk k).take k).length = k := by
+  -- Express the length as `min k (k + 1 + 1)` so `omega` reduces it to `k`.
   rw [List.length_take, List.length_cons, List.length_cons, length_below]
   omega
 
@@ -251,62 +256,67 @@ theorem below_succ (stk : BitVec 8 → Word) (a : BitVec 8) :
     below stk (a.toNat + 1) = stk a :: below stk a.toNat := by
   rw [below, BitVec.ofNat_toNat, BitVec.setWidth_eq]
 
-/-- If `k ≤ sp`, a write at address `sp` does not change `below stk k`. The proof runs by
-induction on `k`. Every address in `below stk k` is less than `k`, so it cannot equal `sp`. -/
+/-- If `k ≤ sp`, a write at address `sp` does not change `below stk k`. `grow_eq` uses this lemma.
+The proof runs by induction on `k`. In the inductive step, `ih` removes the write from the words
+below `k`. Then `BitVec.toNat_eq` rewrites `BitVec.ofNat 8 k = sp` to `k % 256 = sp.toNat`, and
+`omega` rules this out from `k + 1 ≤ sp.toNat`. -/
 theorem below_write {stk : BitVec 8 → Word} {sp : BitVec 8} {x : Word} {k : Nat}
     (hk : k ≤ sp.toNat) : below (fun a => if a = sp then x else stk a) k = below stk k := by
   induction k with
   | zero => rfl
   | succ k ih =>
-    -- If address `k` equals `sp`, then `hk` becomes `k + 1 ≤ k % 2 ^ 8`. `omega` rules this out.
-    have hne : BitVec.ofNat 8 k ≠ sp := by
-      intro he
-      rw [← he, BitVec.toNat_ofNat] at hk
-      omega
-    rw [below, below, ite_eq_right hne, ih (by omega)]
+    -- Unfold `below` on both sides and apply `ih` to the words below `k`.
+    rw [below, below, ih (by omega)]
+    -- Only the word at address `k` remains. `BitVec.toNat_eq` rewrites `ofNat 8 k = sp` to
+    -- `k % 256 = sp.toNat`, and `omega` rules this out from `hk : k + 1 ≤ sp.toNat`.
+    simp [BitVec.toNat_eq]
+    omega
 
 /-! ## Stack operations that change `sp` -/
 
-/-- The stack after a `grow` line: the new word `x` pushed onto the old stack. The line writes
-`n` at address `sp`. Because the old stack has fewer than 255 words (`hsp`), the 8-bit sum
-`sp + 1` does not wrap to 0. For example, `sp = 254` gives `sp + 1 = 255`, but `sp = 255` wraps to
-`sp + 1 = 0`.
-
-The proof has four steps:
-
-1. `h1` proves `(sp + 1).toNat = sp.toNat + 1`. `BitVec.toNat_add` gives `(sp.toNat + 1) % 2 ^ 8`,
-   and `omega` removes `%` with `hsp`. Because `omega` does not evaluate `(1 : BitVec 8).toNat`,
-   `show ... from rfl` rewrites it to 1.
-2. `below_succ` splits off the word at address `sp`, which holds `n` after the write.
-3. The words below `sp` do not change (`below_write`).
-4. `rfl` closes the goal because both lists are equal by the definition of `take`. -/
-theorem grow_eq {x t n : Word} {sp : BitVec 8} {stk : BitVec 8 → Word} (hsp : sp.toNat < 255) :
-    (x :: t :: below (fun a => if a = sp then n else stk a) (sp + 1).toNat).take (sp + 1).toNat =
-      x :: (t :: n :: below stk sp.toNat).take sp.toNat := by
-  have h1 : (sp + 1).toNat = sp.toNat + 1 := by
-    rw [BitVec.toNat_add, show (1 : BitVec 8).toNat = 1 from rfl]
-    omega
-  rw [h1, below_succ, below_write (Nat.le_refl _), ite_eq_left rfl]
-  rfl
-
-/-- The stack after a `shrink` line: the new word `x` on the stack with the top two words removed.
-The word `c = stk[sp - 1]` becomes `n`. Because the old stack is nonempty (`hsp`), the 8-bit
-difference `sp - 1` does not wrap to 255. For example, `sp = 0` wraps to `sp - 1 = 255`.
+/-- The stack after a `grow` line: the new word `x` pushed onto the old stack. `tick_tick` uses
+this lemma for the four `grow` instructions. The line writes `n` at address `sp`. Because the old
+stack has fewer than 255 words (`hsp`), the 8-bit sum `sp + 1` does not wrap to 0. For example,
+`sp = 254` gives `sp + 1 = 255`, but `sp = 255` wraps to `sp + 1 = 0`.
 
 The proof has three steps:
 
-1. `h1` proves `(sp - 1).toNat = sp.toNat - 1`. `BitVec.toNat_sub` gives
-   `(2 ^ 8 - 1 + sp.toNat) % 2 ^ 8`, and `omega` simplifies it with `hsp`. The `show` step serves
-   the same purpose as in `grow_eq`.
+1. `h1` proves `(sp + 1).toNat = sp.toNat + 1`. `simp` rewrites `(sp + 1).toNat` to
+   `(sp.toNat + 1) % 256`, and `omega` removes `% 256` with `hsp`.
+2. `rw [h1]` replaces `(sp + 1).toNat` before `simp` runs, so `simp` does not expand it back to
+   `% 256`.
+3. `below_succ` splits off the word at address `sp`, and `below_write` removes the write from the
+   words below `sp`. Then `simp` simplifies the write at `sp` and the `take`. -/
+theorem grow_eq {x t n : Word} {sp : BitVec 8} {stk : BitVec 8 → Word} (hsp : sp.toNat < 255) :
+    (x :: t :: below (fun a => if a = sp then n else stk a) (sp + 1).toNat).take (sp + 1).toNat =
+      x :: (t :: n :: below stk sp.toNat).take sp.toNat := by
+  -- `simp` writes `(sp + 1).toNat` as `(sp.toNat + 1) % 256`, and `omega` removes `% 256` with `hsp`.
+  have h1 : (sp + 1).toNat = sp.toNat + 1 := by simp; omega
+  -- Replace `(sp + 1).toNat` before `simp`, so `simp` does not expand it back to `% 256`.
+  rw [h1]
+  -- `below_succ` splits off the word at `sp`, and `below_write` removes the write below `sp`.
+  -- Then `simp` simplifies the write at `sp` and the `take`.
+  simp [below_succ, below_write (Nat.le_refl _)]
+
+/-- The stack after a `shrink` line: the new word `x` on the stack with the top two words removed.
+`tick_tick` uses this lemma for the `shrink` instructions. The word `c = stk[sp - 1]` becomes `n`.
+Because the old stack is nonempty (`hsp`), the 8-bit difference `sp - 1` does not wrap to 255. For
+example, `sp = 0` wraps to `sp - 1 = 255`.
+
+The proof has three steps:
+
+1. `h1` proves `(sp - 1).toNat = sp.toNat - 1`. `simp` rewrites `(sp - 1).toNat` to
+   `(255 + sp.toNat) % 256`, and `omega` simplifies it with `hsp`.
 2. Rewriting `below_succ` from right to left folds `stk (sp - 1)` and the words below it into
    `below stk ((sp - 1).toNat + 1)`.
-3. `h1` and `hsp` simplify this list to `below stk sp.toNat`. -/
+3. `h1` and `Nat.sub_add_cancel` with `hsp` simplify this list to `below stk sp.toNat`. -/
 theorem shrink_eq {x : Word} {sp : BitVec 8} {stk : BitVec 8 → Word} (hsp : 0 < sp.toNat) :
     (x :: stk (sp - 1) :: below stk (sp - 1).toNat).take (sp - 1).toNat =
       (x :: below stk sp.toNat).take (sp.toNat - 1) := by
-  have h1 : (sp - 1).toNat = sp.toNat - 1 := by
-    rw [BitVec.toNat_sub, show (1 : BitVec 8).toNat = 1 from rfl]
-    omega
+  -- `simp` writes `(sp - 1).toNat` as `(255 + sp.toNat) % 256`, and `omega` simplifies it with `hsp`.
+  have h1 : (sp - 1).toNat = sp.toNat - 1 := by simp; omega
+  -- `← below_succ` joins `stk (sp - 1)` and `below stk (sp - 1).toNat` into
+  -- `below stk ((sp - 1).toNat + 1)`, and `h1` with `Nat.sub_add_cancel` gives `below stk sp.toNat`.
   rw [← below_succ, h1, Nat.sub_add_cancel hsp]
 
 /-! ## The data memory -/
@@ -319,7 +329,9 @@ has no effect. `by_cases` splits on the range test, and `simp` simplifies both s
 theorem read_data (ram : BitVec 10 → Word) (io : BitVec 2 → Word) (a : DAddr) :
     read 1028 (data ram io) a = data ram io a := by
   by_cases h : a.toNat < 1028
+  -- The address is in range, so `Isa.read` returns `data ram io a`.
   · simp [Isa.read, h]
+  -- The address is at least 1028, so it is not below 1024 and both sides return 0.
   · simp [Isa.read, data, h, show ¬a.toNat < 1024 by omega]
 
 /-- A conditional write under `c` evaluates to an `if` at each address `y`. `by_cases` splits on
@@ -330,34 +342,34 @@ theorem put_ite {k : Nat} (w y : BitVec k) (c : Prop) [Decidable c] (v : Word)
   by_cases h : c <;> simp [put, h]
 
 /-- Writing the data memory and port registers with the range tests of `Computer.cycle` matches
-an ISA write to the data words.
+an ISA write to the data words. `data_world` and `tick_tick` use this lemma.
 
-The proof compares both sides at each address `y`. Each test on both sides becomes a test on the
-natural numbers `y.toNat` and `a.toNat`:
+The proof compares both sides at each address `y`. `apply_ite` moves the application to `y` inside
+the `if` of `Isa.write`. Next, `simp only` unfolds `data` and rewrites each conditional `put` to
+an `if` with `put_ite`. It also uses `BitVec.toNat_eq` and `BitVec.toNat_setWidth` to convert
+every address equality into a `Nat` equality:
 
-* `y = a` holds when the numbers are equal (`hy`).
-* The 10-bit addresses match when the numbers are equal modulo 1024 (`h10`), and the 2-bit
-  addresses match when they are equal modulo 4 (`h2`).
+* `y = a` becomes `y.toNat = a.toNat`.
+* The 10-bit addresses match when `y.toNat % 1024 = a.toNat % 1024`, and the 2-bit addresses match
+  when `y.toNat % 4 = a.toNat % 4`.
 
-`apply_ite` moves the application to `y` inside the `if` of `Isa.write`, and `put_ite` rewrites
-each conditional write to an `if`. Then `split` produces one case per outcome of each test (15
-cases in total). `repeat' split` keeps splitting each new goal until no goal contains an `if`.
-`all_goals` applies the next tactic to every goal, and `first | rfl | omega` tries `rfl` before
-`omega`. In each case, either both sides hold the same word (`rfl`), or the tests contradict each
-other (`omega`). For example, if `y` and `a` are both below 1024 and equal modulo 1024, then
+Then `repeat' split` splits the nested `if` expressions into 15 cases.
+`all_goals first | rfl | omega` tries `rfl` first on each case and falls back to `omega`. In every
+case, either both sides hold the same word (`rfl`), or the range and modular conditions contradict
+each other (`omega`). For example, if `y` and `a` are both below 1024 and equal modulo 1024, then
 `y = a`. -/
 theorem write_data (ram : BitVec 10 → Word) (io : BitVec 2 → Word) (a : DAddr) (v : Word) :
     data (put (if a.toNat < 1024 then some (a.setWidth 10, v) else none) ram)
       (put (if 1024 ≤ a.toNat ∧ a.toNat < 1028 then some (a.setWidth 2, v) else none) io) =
       write 1028 (data ram io) a v := by
   funext y
-  have hy : y = a ↔ y.toNat = a.toNat := BitVec.toNat_eq
-  have h10 : y.setWidth 10 = a.setWidth 10 ↔ y.toNat % 1024 = a.toNat % 1024 := by
-    simp [BitVec.toNat_eq]
-  have h2 : y.setWidth 2 = a.setWidth 2 ↔ y.toNat % 4 = a.toNat % 4 := by
-    simp [BitVec.toNat_eq]
+  -- Move the application to `y` inside the outer `if` of `Isa.write`.
   rw [Isa.write, apply_ite (fun f : DAddr → Word => f y)]
-  simp only [data, put_ite, hy, h10, h2]
+  -- Unfold `data`, rewrite each conditional `put` as an `if` with `put_ite`, and rewrite each
+  -- 16-, 10-, or 2-bit address equality as a `Nat` equality (modulo 1024 or 4).
+  simp only [data, put_ite, BitVec.toNat_eq, BitVec.toNat_setWidth]
+  -- Split all nested `if` branches: 15 cases. In each case, either the two sides are the same
+  -- word (`rfl`), or the range and modular conditions contradict each other (`omega`).
   repeat' split
   all_goals first | rfl | omega
 
@@ -367,6 +379,7 @@ address. This lemma instantiates `write_data` at `inAddr`. `simp` evaluates the 
 theorem data_world (ram : BitVec 10 → Word) (io : BitVec 2 → Word) (x : Word) :
     data ram (fun i => if i = 3 then x else io i) =
       fun a => if a = Ports.inAddr then x else data ram io a := by
+  -- Instantiate `write_data` at `Ports.inAddr` (1027) so `simp` reduces the RAM and port tests.
   have h := write_data ram io Ports.inAddr x
   simp [Ports.inAddr, put, Isa.write] at h
   exact h
@@ -385,6 +398,9 @@ cycle. As a result, `hp` holds again for the next instruction.
 The proof has four steps:
 
 1. Split into one case per instruction and, for `alu`, one case per operation (20 cases in total).
+   The unary operations `not` and `shr` require splitting on `op`. When `sp = 1`, `Isa.step` pops
+   `0` as the second operand `a`, but the hardware passes the stale register `n`. With `op` known,
+   `AluOp.eval` unfolds and shows that `not` and `shr` ignore their first argument.
 2. `simp only` unfolds both clock edges and the ISA step. Because each case fixes the instruction,
    `simp only` reduces every `match` and `if` on the instruction. The premises become facts about
    the natural number `sp.toNat`. `hneeds` states `needs ≤ sp`, and `hdepth` bounds the new ISA
@@ -415,6 +431,9 @@ theorem tick_tick (rom : BitVec 11 → Word) (x₁ x₂ : Word) (s : State)
   -- Step 1. `hi` is the equation `decode (rom (pc.setWidth 11)) = i` for the instruction `i` of
   -- the case. Step 2 uses it.
   cases hi : decode (rom (pc.setWidth 11))
+  -- Split `alu` into its eight operations. For the unary `not` and `shr`, if `sp = 1`, `Isa.step`
+  -- pops `0` as `a`, but the hardware passes the stale register `n`. With `op` known,
+  -- `AluOp.eval` unfolds and shows that `not` and `shr` ignore their first argument.
   case' alu op => cases op
   -- Step 2. The left side is two edges of the computer, and the right side is `Ports.step`.
   -- * `tick`, `cycle`, `Hw.cycle`, `State.abs`, `Ports.step`, `Ports.dataWords`, `step`,
@@ -436,13 +455,19 @@ theorem tick_tick (rom : BitVec 11 → Word) (x₁ x₂ : Word) (s : State)
     hi, Instr.needs, AluOp.unary, length_stack, List.length_cons, List.length_tail,
     Bool.false_eq_true, true_and, ite_true, ite_false, and_true] at hneeds hdepth ⊢
   -- Step 3. The cases `lw`, `not`, and `shr` are `keep` lines. They need no lemma.
+  -- The `grow` cases increase `sp`: `hdepth` gives `sp.toNat < 255` so `grow_eq` applies.
   case' push | call | dup | dup2nd => rw [grow_eq (by omega)]
+  -- The `shrink` cases decrease `sp`: `hneeds` gives `0 < sp.toNat` so `shrink_eq` applies.
   case' drop | jz | swa | sw | ret | add | sub | and | or | eq | ltu => rw [shrink_eq (by omega)]
-  -- Step 4. `rw [hj]` fails here because of the `Decidable` instance for the `if` in `jz`.
-  -- `simp only` rewrites it instead.
+  -- Step 4. Write `sp.toNat` as `j + needs` so `take` and `pop` reduce to concrete words.
+  -- `rw [hj]` fails because of the `Decidable` instance for the `if` in `jz`, so `simp only`
+  -- rewrites it instead.
   all_goals
+    -- Obtain `j` with `sp.toNat = j + needs` from `hneeds`, so `take` can unfold the top words.
     obtain ⟨j, hj⟩ := Nat.exists_eq_add_of_le' hneeds
+    -- Rewrite `sp.toNat` in the goal and in the `Decidable` instance for `jz`.
     simp only [hj]
+    -- The two sides now reduce to the same state. For `not` and `shr`, `AluOp.eval` ignores `a`.
     rfl
 
 end Computer

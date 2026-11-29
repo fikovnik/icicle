@@ -100,11 +100,17 @@ The proof has three steps:
    and kind 0. -/
 theorem sel_kind (w : Word) (hk : w.extractLsb' 12 4 ≠ 0) :
     Sel.ofInstr (decode w) = .ofInstr (decode (w.extractLsb' 12 4 ++ 0#12)) := by
+  -- Show that both words have the same bit 15 (`msb`). Then `decode` takes the same `push` branch.
   have hm : (w.extractLsb' 12 4 ++ 0#12).msb = w.msb := by
     rw [BitVec.msb_append, msb_kind]; rfl
+  -- Unfold `decode` on both sides. `hm` aligns the `msb` tests, and `extractLsb'_append_eq_left`
+  -- aligns the kind slices.
   rw [decode, decode, hm, BitVec.extractLsb'_append_eq_left]
   split
+  -- Bit 15 is 1: both sides are `push`, and `Sel.ofInstr` ignores the field.
   · rfl
+  -- Bit 15 is 0: split on the kind. For a nonzero kind, both sides match except for the ignored
+  -- field. Kind 0 contradicts `hk`.
   · split <;> first | rfl | simp_all
 
 /-! ## The decoder -/
@@ -136,9 +142,15 @@ the `if` in that row:
 `split` names the two cases `isTrue` and `isFalse`, and `h` holds the branch condition. -/
 theorem eval_decoder {m : Nat} (f : Sel → BitVec m) (ir : Bus Bool 16) :
     (decoder f ir).eval.toBitVec = f (.ofInstr (decode ir.toBitVec)) := by
+  -- Evaluate the outer `select` on bits 15 to 12 to expose the `k = 0` branch test.
   simp only [decoder, Circuit.eval_bind, eval_select, Bus.toBitVec_drop]
+  -- Separate the operation-table branch (`k = 0`) from the constant-kind branches (`k ≠ 0`).
   split
+  -- `k = 0`: `msb_kind` shows that bit 15 is 0, so `decode` uses `Instr.ofOp`, which matches the
+  -- inner `select`.
   case isTrue h => simp [decode, h, ← msb_kind]
+  -- `k ≠ 0`: `eval_const` evaluates the constant leaf for `k ++ 0#12`, and `sel_kind` equates it
+  -- with the control signals of `decode ir`.
   case isFalse h => rw [Bus.eval_const, sel_kind _ h]
 
 /-! ## The CPU -/
@@ -211,67 +223,66 @@ def cpu (r : RegsB V) (spDown : Bus V 8) (ir c m : Bus V 16) : Circuit V (OutB V
     dataAddr := ← Bus.mux2 dw[1] r.n (Bus.zeroExtend zero field)
     dataWord := r.t }
 
-/-- The circuit computes the cycle model. `OutB.toOut` converts the circuit result into
-model-level values.
+/-- The circuit computes the cycle model `Hw.cycle`. `OutB.toOut` converts the circuit outputs
+from wires to model values.
 
 The proof has two cases, one for each phase:
 
 * Fetch cycle: `simp` normalizes both sides with the gate `eval` lemmas. Each phase multiplexer
   selects the old register.
-* Execute cycle: `hd` is the `decode` equation lemma for `ir`. `split at hd` produces one case
-  for each branch of `decode` and, for kind 0, one case for each branch of `Instr.ofOp` (22 cases
-  in total). In each case, `hd` equates `decode ir` to one instruction whose fields are the same
-  bits of `ir` that the circuit uses. Then `simp` normalizes both sides. It uses `eval_decoder`
-  and `hd` for the select wires, and `eval_select` for each candidate. The adder, ALU, and
-  zero-test `eval` lemmas compute the candidate values.
+* Execute cycle: `hd` is the equation lemma for `decode` on `ir`. The proof unfolds `Instr.ofOp`
+  in `hd`, and `repeat' split at hd` splits all tests of `decode` and `Instr.ofOp` into 22
+  cases. In each case, `hd` gives `decode ir` as one instruction with its fields as slices of
+  `ir`. The proof then splits on `(AluOp.ofCode (ir.toBitVec.setWidth 3)).unary` so that
+  `Sel.ofInstr` and `cycle` take the same branch (`keep` or `shrink`) in the `alu` cases.
+  Finally, `simp` normalizes both sides with `hd`, `hu`, `hs`, `eval_decoder`, and
+  `Sel.ofInstr`.
 
-`split` on the goal does not produce these cases. The first `split` targets the write-port `if`
-in `OutB.toOut`. The second `split` targets the `match` on `decode ir` in `cycle`, not the tests
-inside `decode`. Those cases introduce each field as a fresh variable with no link to the bits of
-`ir`. As a result, the proof splits the equation `hd` instead.
+Calling `split` directly on the goal does not produce these cases. The first `split` targets the
+write-port `if` in `OutB.toOut`. The second `split` targets the `match` on `decode ir` in
+`cycle`, not the tests inside `decode`. Those cases introduce each field as a fresh variable
+unrelated to the bits of `ir`. For this reason, the proof splits `hd` instead.
 
-Two facts help `simp` close the cases:
+The proof prepares `hd` and the cases in four steps:
 
-* In the branches of `Instr.ofOp`, the case hypothesis fixes bits 3 to 0 of `ir` (`hop`), but the
-  ALU uses bits 2 to 0. `h3` rewrites bits 2 to 0 as the low bits of bits 3 to 0, so `simp`
-  evaluates them.
-* `hs` gives the value of the input `spDown` as `sp - 1`, the same value as in `cycle`.
-
-Two steps prepare the cases. First, `dsimp` unfolds `OutB.toOut` and `RegsB.toRegs`. As a result,
-`r.toRegs.t` becomes `t.toBitVec`, even inside the `Decidable` instance for the `if` in `jz`. This
-`dsimp` must run before the per-case `simp`. Otherwise, the two sides of the `jz` case differ only
-in that `Decidable` instance, and `simp` cannot close the goal. Second, `simp only` unfolds `cpu`
-and `cycle`, and `Circuit.eval_bind` distributes `eval` over the `do` block. -/
+* `dsimp` unfolds `OutB.toOut` and `RegsB.toRegs`. As a result, `r.toRegs.t` becomes
+  `t.toBitVec`, even inside the `Decidable` instance for the `jz` branch. This `dsimp` must run
+  before the per-case `simp`. If the per-case `simp` unfolds them instead, both sides of the `jz`
+  case end up with different `Decidable` instances. Then `simp` fails to close the goal.
+* `simp only` unfolds `cpu` and `cycle`, and `Circuit.eval_bind` distributes `eval` over the `do`
+  block.
+* In `Instr.ofOp`, the ALU code is `(ir.setWidth 4).setWidth 3`, while `cpu` passes
+  `ir.setWidth 3` to `alu`. The proof rewrites `(ir.toBitVec.setWidth 4).setWidth 3` to
+  `ir.toBitVec.setWidth 3` in `hd` before `repeat' split at hd` replaces `ir.toBitVec.setWidth 4`
+  with a 4-bit literal.
+* `hs` gives the value of input `spDown` as `sp - 1`, which matches `cycle`. -/
 theorem eval_cpu (r : RegsB Bool) (spDown : Bus Bool 8) (ir c m : Bus Bool 16)
     (hs : spDown.toBitVec = r.sp.toBitVec - 1) :
     (cpu r spDown ir c m).eval.toOut = cycle r.toRegs ir.toBitVec c.toBitVec m.toBitVec := by
   -- `obtain` destructures `r` and names each field. `x` names the phase wire, as in `cpu`.
   obtain ⟨pc, t, n, sp, x⟩ := r
+  -- Unfold `OutB.toOut` and `RegsB.toRegs` first. Then `r.toRegs.t` becomes `t.toBitVec` before
+  -- `simp` compares the `Decidable` instance of the `if` in `jz`.
   dsimp only [OutB.toOut, RegsB.toRegs]
   cases x
-  -- Fetch cycle.
+  -- Fetch cycle: each phase multiplexer keeps the old register, and both write enables are 0.
   · simp [cpu, cycle]
-  -- Execute cycle.
+  -- Execute cycle: unfold `cpu` and `cycle` and distribute `eval` over the `do` block once before
+  -- the case split.
   · simp only [cpu, cycle, Circuit.eval_bind]
-    -- `hd` is the equation lemma for `decode` on `ir`. Each `split at hd` splits one `decode` test.
+    -- `hd` is the equation lemma for `decode` on `ir`. Unfold `Instr.ofOp` in `hd` to expose the
+    -- operation table to `split`.
     have hd := decode.eq_1 ir.toBitVec
-    split at hd
-    -- Bit 15 is 1: `push`. 1 case.
-    · simp [hd, eval_decoder, Sel.ofInstr]
-    -- Bit 15 is 0. The next split is on the kind, bits 15 to 12.
-    · -- `split at hd` splits only an `if` or a `match` that occurs in `hd`. The `match` on the
-      -- operation is inside `Instr.ofOp`, so `unfold` exposes it in `hd`.
-      unfold Instr.ofOp at hd
-      split at hd
-      -- Kind 0. The next split is on the operation (bits 3 to 0): 16 cases. In the first 15 cases,
-      -- `hop` gives the value of those bits. The last case is reserved operation 15, where `hd`
-      -- gives `nop` and `simp` does not need the operation bits. `split` leaves the hypothesis on
-      -- bits 3 to 0 inaccessible, so `rename_i hop` names it `hop` for `simp`.
-      · have h3 : ir.toBitVec.setWidth 3 = (ir.toBitVec.setWidth 4).setWidth 3 := by simp
-        split at hd <;> rename_i hop <;> simp [hd, h3, hop, hs, eval_decoder, Sel.ofInstr,
-          AluOp.ofCode, AluOp.unary]
-      -- Kinds 1 to 4 (`jmp`, `jz`, `call`, `swa`) and reserved kinds 5 to 7: 5 cases.
-      -- `all_goals` applies `simp` to each of the 5 cases.
-      all_goals simp [hd, hs, eval_decoder, Sel.ofInstr]
+    unfold Instr.ofOp at hd
+    -- In `Instr.ofOp`, the ALU code is `(ir.setWidth 4).setWidth 3`, but the circuit `cpu`
+    -- passes `ir.setWidth 3` to `alu`. Rewrite `hd` to `ir.setWidth 3` before `split` replaces
+    -- `ir.setWidth 4` with a 4-bit literal.
+    rw [show (ir.toBitVec.setWidth 4).setWidth 3 = ir.toBitVec.setWidth 3 by simp] at hd
+    -- Split all tests of `decode` and `Instr.ofOp` in `hd`: 22 cases.
+    repeat' split at hd
+    -- In each case, `hd` gives `decode ir` with its fields as slices of `ir`. Split on `unary` in
+    -- the `alu` cases so that `Sel.ofInstr` and `cycle` take the same branch (`keep` or `shrink`).
+    all_goals cases hu : (AluOp.ofCode (ir.toBitVec.setWidth 3)).unary <;>
+      simp [hd, hu, hs, eval_decoder, Sel.ofInstr]
 
 end Hw
