@@ -34,8 +34,13 @@ theorem compile_computer (P : Program) (p : Asm.Program) (hc : compile P = .ok p
   intro rom M
   have h := compile_correct P p hc (fun i => x (2 * i + 1))
   have e : M = Ports.run rom (fun i => x (2 * i + 1)) ⟨0, [], fun _ => 0⟩ := by
+    -- `obtain` destructures `h` and names its parts, and `-` discards a part. Only the stack
+    -- premise `hok` of `compile_correct` is necessary.
     obtain ⟨_, -, hok, -⟩ := h
+    -- `funext j` proves the equality of two functions from their equality at each argument `j`.
     funext j
+    -- `run_computer` is about `c.abs`, the ISA state of `c`. `← hs` rewrites the start state of
+    -- `compile_correct` to `c.abs`, and `hs` rewrites it back in the stack premise `hok`.
     rw [← hs]
     exact Hw.run_computer p.rom x c j hp fun i _ => by rw [hs]; exact hok i
   rw [e]
@@ -79,8 +84,10 @@ theorem snake_computer (p : Asm.Program) (hc : compile Snake.Correct.prog = .ok 
       g.FoodOk Snake.board ∧
         Snake.Spec.Shows Snake.board Snake.Correct.grid (fun a => (M (t k)).ram (a.setWidth 16)) g := by
   intro M
+  -- The claim of the game has no stack premise, thus `-` discards it.
   obtain ⟨t, ht, -, h⟩ := compile_start _ p hc x
   obtain ⟨foods, hf⟩ := Snake.Correct.follows fun i => x (2 * t i + 1)
+  -- `refine` is `exact` with holes `?_`. Each hole becomes a goal: here the claim for frame `k`.
   refine ⟨t, ht, foods, fun k => ?_⟩
   have e : (fun a : Addr => (M (t k)).ram (a.setWidth 16)) =
       (Snake.Correct.prog.state (fun i => x (2 * t i + 1)) k).mem := funext (h k).2.1
