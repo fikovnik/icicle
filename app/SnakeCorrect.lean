@@ -108,12 +108,21 @@ which puts the first new procedure inside the prefix. -/
 theorem foldl_env (ps : List Stmt) (acc : List (St → St)) :
     let r := ps.foldl (fun env p => env ++ [p.exec env]) acc
     acc <+: r ∧ ∀ i (h : i < ps.length), r[acc.length + i]? = some (ps[i].exec (r.take (acc.length + i))) := by
+  -- Induct on the procedures `ps`, and generalize the accumulator `acc`.
   induction ps generalizing acc with
+  -- With no procedures left, `r` equals `acc`. The prefix claim holds immediately, and the lookup
+  -- claim is vacuous.
   | nil => simp
   | cons p ps ih =>
+    -- Split the induction hypothesis for `acc ++ [p.exec acc]` into the suffix `u` and the lookups
+    -- `h2`.
     obtain ⟨⟨u, hu⟩, h2⟩ := ih (acc ++ [p.exec acc])
+    -- Unfold `foldl` on `p :: ps`. Simplify `(acc ++ [p.exec acc]).length` to `acc.length + 1`.
     simp only [List.foldl_cons, List.length_append, List.length_singleton] at hu h2 ⊢
+    -- Give the prefix witness `[p.exec acc] ++ u` from `hu`. A goal for each index `i` of `p :: ps`
+    -- remains.
     refine ⟨⟨[p.exec acc] ++ u, by simp [← hu]⟩, fun i hi => ?_⟩
+    -- Split on whether `i` is the first procedure `p` or a later procedure in `ps`.
     cases i with
     -- Procedure 0 of `p :: ps` is `p`. Its meaning `p.exec acc` is at the index `acc.length`.
     | zero => simp [← hu]
@@ -125,8 +134,11 @@ theorem foldl_env (ps : List Stmt) (acc : List (St → St)) :
 from `foldl_env` with an empty accumulator `acc`. -/
 theorem env_get (P : Program) (k : Nat) (h : k < P.procs.length) :
     P.env.getD k id = P.procs[k].exec (P.env.take k) := by
+  -- Get the lookup at index `k` from `foldl_env` with the empty accumulator.
   have := (foldl_env P.procs []).2 k h
+  -- Simplify the index `[].length + k` of the lookup to `k`.
   simp only [List.length_nil, Nat.zero_add] at this
+  -- Rewrite `getD` with `getElem?`, and apply the lookup `this` to `Program.env`.
   simp [Program.env, List.getD_eq_getElem?_getD, this]
 
 /-- Loop invariant rule for `rep`. If iteration `j` advances `I j` to `I (j + 1)`, then `k`
@@ -134,10 +146,16 @@ iterations of `rep` establish `I k`. The proof uses induction on `k`. -/
 theorem rep_inv (env : List (St → St)) (n : Expr) (b : Stmt) (I : Nat → St → Prop) (st : St)
     (h : ∀ j < (n.eval st.mem).toNat, ∀ s, I j s → I (j + 1) (b.exec env s)) (h0 : I 0 st) :
     I (n.eval st.mem).toNat ((Stmt.rep n b).exec env st) := by
+  -- Unfold `Stmt.exec` on `rep` to expose `Nat.repeat` on the count `(n.eval st.mem).toNat`.
   simp only [Stmt.exec]
+  -- Replace the count expression with a variable `k : Nat`, for the induction.
   generalize (n.eval st.mem).toNat = k at h ⊢
+  -- Induct on the iteration count `k`.
   induction k with
+  -- After 0 iterations, `Nat.repeat` is the identity, so `h0` gives `I 0 st`.
   | zero => exact h0
+  -- For `k + 1` iterations, apply the step hypothesis `h` to `ih`, the invariant after `k`
+  -- iterations.
   | succ k ih => exact h k (by omega) _ (ih fun j hj => h j (by omega))
 
 /-- A `rep` with a small literal count, for `simp`: `Nat.repeat` then unfolds each iteration. The
@@ -155,22 +173,32 @@ The proof proceeds by induction on `s`. `set` writes inside `A`, and `seq` and `
 induction hypotheses on both sub-statements. `rep` uses `rep_inv`, and `call` uses premise `he`. -/
 theorem frame_exec (A : Addr → Bool) (env : List (St → St)) (s : Stmt) (ho : s.only A)
     (he : ∀ j, Frame A (env.getD j id)) : Frame A (s.exec env) := by
+  -- Induct on the syntax of the statement `s`.
   induction s with
+  -- `skip` and `out` do not write memory, so every address keeps its value.
   | skip | out => intro st a _; rfl
   | set b e =>
+    -- Introduce a state `st` and an address `a` outside `A`.
     intro st a ha
+    -- Because `s.only A` holds, the write address `b` is in `A`, so `a ≠ b`.
     have : a ≠ b := by rintro rfl; simp [Stmt.only, ha] at ho
+    -- The write at `b` does not change the word at `a`, because `a ≠ b`.
     simp [Stmt.exec, upd, this]
+  -- `Stmt.only` is false for `store`, so `ho` gives a contradiction.
   | store => simp [Stmt.only] at ho
   | seq a b iha ihb | ite _ a b iha ihb =>
+    -- Split `s.only A` into the write-set conditions for both sub-statements `a` and `b`.
     simp only [Stmt.only, Bool.and_eq_true] at ho
     -- `ite` has two branches, and `split` creates a goal for each. `seq` has no `if`, so `try`
     -- guards `split`. In every goal, `iha` and `ihb` preserve the word at the address.
     intro st x hx; simp only [Stmt.exec]; (try split) <;> simp only [ihb ho.2 _ x hx, iha ho.1 _ x hx]
   | rep n a ih =>
+    -- Introduce a state `st` and an address `x` outside `A`.
     intro st x hx
+    -- Use `rep_inv` with the loop invariant that the word at `x` is `st.mem x`.
     exact rep_inv env n a (fun _ s => s.mem x = st.mem x) st
       (fun _ _ s hs => (ih ho s x hx).trans hs) rfl
+  -- A procedure call: the premise `he` on the environment gives the frame property directly.
   | call f => exact he f
 
 /-- Framing property for procedures `0` through `n - 1` when each body satisfies `only A`. The
@@ -181,12 +209,19 @@ theorem frame_procs (P : Program) (A : Addr → Bool) (n : Nat) (hn : n ≤ P.pr
     (h : ∀ k (hk : k < n), (P.procs[k]'(by omega)).only A) :
     ∀ k < n, Frame A (P.env.getD k id) := by
   intro k hk
+  -- Strong induction on the procedure number `k`: each procedure can use all earlier procedures.
   induction k using Nat.strongRecOn with
   | ind k ih =>
+    -- Replace `P.env.getD k id` with `P.procs[k].exec (P.env.take k)`.
     rw [env_get P k (by omega)]
+    -- Apply `frame_exec` to procedure `k`. The goal that remains is the frame property of each
+    -- entry `j` of `P.env.take k`.
     refine frame_exec A _ _ (h k hk) fun j s a ha => ?_
+    -- Split on whether `j` is an earlier procedure (`j < k`) or not (`j ≥ k`).
     by_cases hj : j < k
+    -- For `j < k`, the induction hypothesis `ih` gives the frame property.
     · simpa [List.getD_eq_getElem?_getD, hj] using ih j hj (by omega) s a ha
+    -- For `j ≥ k`, `(P.env.take k)[j]?` is `none`, so `getD` returns `id` and keeps `s.mem a`.
     · simp [List.getD_eq_getElem?_getD, List.getElem?_take, hj]
 
 end CoreLang
@@ -283,7 +318,9 @@ before `place_food`, and the result of `next`. Its small lemmas serve as rewrite
 /-- Calling procedure `k` runs its body in the environment of all earlier procedures (`env_get`).
 Inside the body, `simp` rewrites any call to procedure `j < k` into `env[j]?`. -/
 theorem call_eq (k : Nat) (hk : k < 18) : env.getD k id = (body k).exec (env.take k) := by
+  -- `prog.procs` has length 18, which supplies the index bound for `env_get`.
   have h : k < prog.procs.length := by simpa [prog] using hk
+  -- Unfold `env` and `body` in `env_get prog k h` to match the statement.
   simpa [env, body, List.getD_eq_getElem?_getD, h] using env_get prog k h
 
 /-- Addresses that procedures before `place_food` can write. This set covers library words below
@@ -296,7 +333,9 @@ write-set condition on all 13 bodies, and `frame_procs` completes the proof. The
 `env[k]?.getD id s` matches the `simp` normal form. -/
 theorem helper_mem (k : Nat) (hk : k < Fn.placeFood) (s : St) (a : Addr) (ha : helperA a = false) :
     (env[k]?.getD id s).mem a = s.mem a := by
+  -- Apply `frame_procs` to the first 13 procedures. `decide` proves `Stmt.only helperA` on each.
   have : ∀ k < 13, Frame helperA (env.getD k id) := frame_procs prog helperA 13 (by decide) (by decide)
+  -- Rewrite `getD` to `getElem?.getD`, and instantiate `this` at `k`, `s`, and `a`.
   simpa [List.getD_eq_getElem?_getD] using this k hk s a ha
 
 /-- Lookup lemma for `upd`. -/
@@ -318,8 +357,8 @@ theorem stepW_lt (c d : Word) : (stepW c d).toNat < 512 := by
 with `simp` for each case of `d`. -/
 theorem next_res (s : St) :
     (env[Fn.next]?.getD id s).mem 551#10 = stepW (s.mem 549#10) (s.mem 550#10) := by
-  have e := congrFun (call_eq Fn.next (by decide)) s
-  simp only [List.getD_eq_getElem?_getD] at e; rw [e]
+  -- Rewrite the call of `Fn.next` to the execution of its body with `call_eq`.
+  rw [← List.getD_eq_getElem?_getD, call_eq Fn.next (by decide)]
   -- The three tests on `d` split into 8 cases. In each case, `simp` evaluates the statement using
   -- those branch values.
   by_cases h3 : s.mem 550#10 = 3#16 <;> by_cases h2 : s.mem 550#10 = 2#16 <;>
@@ -432,8 +471,11 @@ theorem game_ne {a b : Addr} (ha : GameA a) (hb : b.toNat < 25 ∨ 543 ≤ b.toN
 /-- Every procedure before `place_food` preserves all game words. -/
 theorem helper_game (k : Nat) (hk : k < Fn.placeFood) (s : St) (a : Addr) (ha : GameA a) :
     (env[k]?.getD id s).mem a = s.mem a :=
+  -- Apply `helper_mem`, and prove that no game address is in `helperA`.
   helper_mem k hk s a (by
+    -- Unfold `GameA` (`25 ≤ a < 543`) and `helperA` (`a < 25 ∨ 543 ≤ a < 561`).
     simp only [GameA] at ha; simp [helperA, grid]
+    -- Show that both disjuncts of `helperA a` are false by arithmetic.
     exact ⟨decide_eq_false (by omega), by omega⟩)
 
 /-- Accessing `grid[c]` reads address `25 + c` modulo 1024, which equals `gridA` of the index. -/
@@ -519,6 +561,17 @@ structure Inv (m : Addr → Word) (g : Play) : Prop where
   words : m dir = g.dir.code ∧ m turn = g.turn.code ∧ m tick = .ofNat 16 g.tick ∧ m won = 0#16
   tickOk : 1 ≤ g.tick ∧ g.tick ≤ board.speed
 
+/-- For any field cell `q`, the grid word is 0 when `q` is free and 6 when `q` holds food outside
+the snake. -/
+theorem Inv.mem_loc (hi : Inv m g) (hq : InField q) :
+    (m (loc q) = 0#16 ↔ q ∉ g.snake ∧ q ≠ g.food) ∧
+      (m (loc q) = 6#16 ↔ q ∉ g.snake ∧ q = g.food) := by
+  -- `hi.shows` links the grid word at `q` to the content of `g` at `q`.
+  have := hi.shows q hq
+  -- Split on whether `q` is in the snake and whether `q` is the food. `content_eq` closes each
+  -- case.
+  by_cases h1 : q ∈ g.snake <;> by_cases h2 : q = g.food <;> simp_all [Game.at, content_eq]
+
 /-- `Inv` still holds after updating `dir`, `turn`, and `tick` when all other game words stay
 unchanged. Every other field of `Inv` reads a grid word, `head`, `tail`, or `won`. Addresses below
 539 cover the grid (25 to 536), `head` (537), and `tail` (538). -/
@@ -531,12 +584,15 @@ theorem Inv.change {d t : Dir} {k : Nat} (hi : Inv m g)
   have hl : ∀ i < 512, m' (gridA i) = m (gridA i) := fun i hi =>
     he _ (gridA_game hi) (.inl (by simp only [gridA, grid, BitVec.toNat_ofNat]; omega))
   exact {
+    -- The snake list does not change, so `nodup` and `field` come directly from `hi`.
     nodup := hi.nodup
     field := hi.field
+    -- `head` (537) and `tail` (538) are below 539, so `he` preserves their values.
     atHead h hh := (he head (by decide) (by decide)).trans (hi.atHead h hh)
     atTail t ht := (he tail (by decide) (by decide)).trans (hi.atTail t ht)
     -- A mark is the grid word of a snake cell, which is also a field cell.
     marks := hi.marks.congr fun b hb => hl _ (hi.field b (List.mem_of_mem_tail hb)).lt
+    -- `shows` and `walls` read only grid words, and `hl` preserves them.
     shows p hp := (congrArg content (hl _ hp.lt)).trans (hi.shows p hp)
     walls i hw := (hl i hw.1).trans (hi.walls i hw)
     -- The three updated words come from `hwords`, and `won` stays unchanged.
@@ -556,6 +612,15 @@ advances the head into the next cell. `place_food` performs the third step by pl
 Each step is a lemma about `upd`, and the procedure lemmas prove that the code writes those exact
 words. -/
 
+/-- If `l ++ [t]` has no duplicates, then `l` has no duplicates and `t` is not in `l`. -/
+theorem nodup_concat {α : Type} {l : List α} {t : α} (h : (l ++ [t]).Nodup) :
+    l.Nodup ∧ t ∉ l := by
+  -- `List.nodup_append` splits `(l ++ [t]).Nodup` into `l.Nodup`, `[t].Nodup`, and the
+  -- disjointness of `l` and `[t]`.
+  rw [List.nodup_append] at h
+  -- Take `l.Nodup`, and instantiate the disjointness at `t`.
+  exact ⟨h.1, fun ht => h.2.2 t ht t (by simp) rfl⟩
+
 /-- Tail step: free the tail cell `t` and set `tail` to the index of its predecessor `a`.
 
 The new snake drops `t` from the old snake. Every field of `Inv` reads either the updated words at
@@ -563,28 +628,36 @@ The new snake drops `t` from the old snake. Every field of `Inv` reads either th
 theorem Inv.tail_step {l : List Cell} {a t : Cell} (hi : Inv m g) (hs : g.snake = l ++ [a, t])
     (hf : g.food ≠ t) :
     Inv (upd (upd m (loc t) 0#16) tail (idx a)) { g with snake := l ++ [a] } := by
+  -- Reassociate `l ++ [a, t]` as `(l ++ [a]) ++ [t]`, the form of `nodup_concat` and
+  -- `Marks.dropLast`.
   have hs' : g.snake = (l ++ [a]) ++ [t] := by simp [hs]
-  have hnd := hi.nodup; rw [hs'] at hnd
-  have hne : t ∉ l ++ [a] := fun h => (List.nodup_append.1 hnd).2.2 t h t (by simp) rfl
+  -- Get `(l ++ [a]).Nodup` and `t ∉ l ++ [a]`.
+  obtain ⟨hnd, hne⟩ := nodup_concat (hs' ▸ hi.nodup)
+  -- Every cell of `l ++ [a]` belongs to the old snake.
   have hmem : l ++ [a] ⊆ g.snake := by rw [hs']; exact List.subset_append_left _ _
+  -- The old tail `t` is in the old snake, so it is in the field.
   have ht : InField t := hi.field t (by rw [hs']; simp)
   exact {
-    nodup := (List.nodup_append.1 hnd).1
+    nodup := hnd
     field p hp := hi.field p (hmem hp)
     -- The head stays. The two writes are at `loc t` and `tail`, not at `head`.
     atHead h hh := by
+      -- Because `l ++ [a]` is nonempty, its head equals the head of `l ++ [a, t]`.
       have hh' : h ∈ g.snake.head? := by rw [hs]; simpa [List.head?_append] using hh
       simpa [upd_apply, names, loc_high ht] using hi.atHead h hh'
     -- The new tail is `a`, and `tail` gets the index of `a`.
     atTail t' ht' := by
+      -- `(l ++ [a]).getLast? = some a` gives `t' = a`.
       simp only [List.getLast?_concat, Option.mem_def, Option.some.injEq] at ht'
       simp [upd_apply, names, ← ht']
     -- The marks of the new snake are old marks: the write at `loc t` is not at a cell of
     -- `l ++ [a]`.
     marks := (Marks.dropLast (hs' ▸ hi.marks)).congr fun b hb => by
+      -- Each cell `b` after the head of `l ++ [a]` is in the field, and it is not `t` (`hne`).
       have hb' := List.mem_of_mem_tail hb; have hbf := hi.field b (hmem hb')
       simp [upd_apply, names, loc_inj hbf ht, loc_high hbf, show b ≠ t by rintro rfl; exact hne hb']
     shows p hp := by
+      -- Compare the old content of `p` with the new grid and snake.
       have := hi.shows p hp
       by_cases hpt : p = t
       -- The old tail cell is now free: it holds 0 and is not the food (`hf`).
@@ -606,8 +679,10 @@ theorem Inv.head_step {r : List Cell} {h n : Cell} (hi : Inv m g) (hs : g.snake 
     (hn : next board h g.dir = some n) (hns : n ∉ g.snake) :
     Inv (upd (upd (upd m (loc h) (g.dir.code + 1#16)) head (idx n)) (loc n) 7#16)
       { g with snake := n :: g.snake } := by
+  -- `h` is in the field by `hi.field`, and `next_code` puts the next cell `n` in the field.
   have hh : InField h := hi.field h (by simp [hs])
   have hnf : InField n := by have := next_code h hh g.dir; rw [hn] at this; exact this.2
+  -- Because `n` is outside `g.snake` and `h` is in it, `h` and `n` are distinct.
   have hhn : h ≠ n := fun e => hns (e ▸ by simp [hs])
   -- The new mark is not 0 and not 6, so the old head cell shows the snake.
   have hd : (g.dir.code + 1#16 = 0#16) = False ∧ (g.dir.code + 1#16 = 6#16) = False := by
@@ -617,7 +692,9 @@ theorem Inv.head_step {r : List Cell} {h n : Cell} (hi : Inv m g) (hs : g.snake 
       upd (upd (upd m (loc h) (g.dir.code + 1#16)) head (idx n)) (loc n) 7#16 (loc p) = m (loc p) :=
     fun p hp h1 h2 => by simp [upd_apply, names, loc_inj hp hh, loc_inj hp hnf, h1, h2, loc_high hp]
   exact {
+    -- `n :: g.snake` has no duplicates, because `n ∉ g.snake`.
     nodup := List.nodup_cons.2 ⟨hns, hi.nodup⟩
+    -- Either `p` is the new head `n` in the field, or `p` is in the old snake.
     field p hp := (List.mem_cons.1 hp).elim (· ▸ hnf) (hi.field p)
     -- The new head is `n`, and `head` gets the index of `n`.
     atHead x hx := by
@@ -625,18 +702,22 @@ theorem Inv.head_step {r : List Cell} {h n : Cell} (hi : Inv m g) (hs : g.snake 
       simp [upd_apply, names, loc_high hnf]
     -- The tail does not change. The writes only touch `loc h`, `head`, and `loc n`.
     atTail t ht := by
+      -- `g.snake` is `h :: r`, so `(n :: g.snake).getLast?` equals `g.snake.getLast?`.
       have : t ∈ g.snake.getLast? := by rw [hs] at ht ⊢; simpa [List.getLast?_cons_cons] using ht
       simpa [upd_apply, names, loc_high hh, loc_high hnf] using hi.atTail t this
     -- The first mark is the new mark of `h`: the step `g.dir` from `h` to `n`. The other marks are
     -- the old marks of the cells after `h`, and `hrl` keeps them.
     marks := by
       show Marks _ (n :: g.snake); rw [hs]
+      -- Give the new mark at `h`. The marks of `h :: r` remain as a goal.
       refine ⟨⟨g.dir, hn, by simp [upd_apply, names, loc_inj hh hnf, hhn, loc_high hh]⟩, ?_⟩
+      -- Show that each cell `b` of `r` is in the field, and that it is not `h` and not `n`.
       have hnd := hi.nodup; rw [hs] at hnd
       have hr : ∀ b ∈ r, b ∈ g.snake := fun b hb => by rw [hs]; exact List.mem_cons_of_mem _ hb
       exact (hs ▸ hi.marks).congr fun b hb => hrl b (hi.field b (hr b hb))
         (fun e => (List.nodup_cons.1 hnd).1 (e ▸ hb)) (fun e => hns (e ▸ hr b hb))
     shows p hp := by
+      -- Split on whether `p` is the new head `n`, the old head `h`, or another cell.
       have := hi.shows p hp
       by_cases e1 : p = n
       -- The new head cell has 7: the snake.
@@ -675,10 +756,10 @@ theorem Inv.place (hi : Inv m g) (hf : g.food ∈ g.snake) (hp : InField p) (hn 
       · subst e; simp [upd_apply, Game.at, content, hn]
       -- Each other cell keeps its word. A cell outside the snake is not the old food, because the
       -- old food is in the snake (`hf`).
-      · have := hi.shows q hq; rw [hrl q hq e]
-        by_cases hq' : q ∈ g.snake
-        · simpa [Game.at, hq'] using this
-        · simpa [Game.at, hq', e, show q ≠ g.food from fun e' => hq' (e' ▸ hf)] using this
+      · rw [hrl q hq e, hi.shows q hq]
+        by_cases hq' : q ∈ g.snake <;>
+          simp_all [Game.at, show q ∉ g.snake → q ≠ g.food from fun hn e' => hn (e' ▸ hf)]
+    -- A wall is not `loc p`, and the game words `dir`, `turn`, `tick`, and `won` are above `loc p`.
     walls i hw := by simpa [upd_apply, wall_ne hw hp] using hi.walls i hw
     words := by simpa [upd_apply, names, loc_high hp] using hi.words
     tickOk := hi.tickOk }
@@ -751,8 +832,7 @@ theorem free_cell_ok (s : St) :
       ((∃ i < 512, s.mem (gridA i) = 0#16) →
         s.mem (gridA ((env[12]?.getD id s).mem 556#10).toNat) = 0#16) := by
   -- `free_cell` evaluates its body in the environment of the 12 earlier procedures.
-  have e := congrFun (call_eq 12 (by decide)) s
-  simp only [List.getD_eq_getElem?_getD] at e; rw [e]
+  rw [← List.getD_eq_getElem?_getD, call_eq 12 (by decide)]
   -- Run the statement. `run_code` does not unroll the loops of 64 and 512 iterations.
   run_code
   -- The draws: `c` stays below 512, and the words of the game do not change. `s1` is the state
@@ -764,12 +844,12 @@ theorem free_cell_ok (s : St) :
     -- Before the first iteration, `c` is `random & 511`, which is below 512.
     refine rep_inv _ _ _ (fun _ st => (st.mem 557#10).toNat < 512 ∧ ∀ a, GameA a → st.mem a = s.mem a)
       _ (fun j _ st ⟨hc, hgame⟩ => ?_) ⟨by simp [upd_apply, land511]; omega, fun a ha => by run_code⟩
-    -- An iteration draws a new `c` only if the grid word at `c` is not 0. Each case selects the
-    -- matching `if` branch for `simp`. In the draw branch, `run_code` unrolls the 9 steps of
-    -- `step_random`.
-    by_cases hz : s.mem (gridA (st.mem 557#10).toNat) = 0#16
-    · exact ⟨by run_code, fun a ha => by run_code⟩
-    · exact ⟨by run_code; omega, fun a ha => by run_code⟩
+    -- An iteration draws a new `c` only if the word of `c` is not 0. Each case gives `simp` the
+    -- branch of the `if`. In the branch with the draw, `run_code` unrolls the 9 steps of
+    -- `step_random`, and `omega` bounds the masked result below 512.
+    by_cases hz : s.mem (gridA (st.mem 557#10).toNat) = 0#16 <;>
+      exact ⟨by run_code; try omega, fun a ha => by run_code⟩
+  -- Unpack the bound on `c` and the framing property for game words after the 64 draws.
   obtain ⟨hc1, hgame1⟩ := h1
   -- The test after the draws reads cell `c` in `s1`. `hgame1` rewrites that lookup to `s` to match
   -- `hz`.
@@ -777,10 +857,12 @@ theorem free_cell_ok (s : St) :
   -- If the last drawn cell holds 0, the scan does not run and `free_cell` returns this cell.
   by_cases hz : s.mem (gridA (s1.mem 557#10).toNat) = 0#16
   · rw [ite_eq_left hz]; exact ⟨hc1, fun _ _ _ => hz⟩
+  -- Otherwise, the test is false, and the code enters the 512-step linear scan.
   rw [ite_eq_right hz]
   -- The scan: `s2` is the state after all 512 iterations.
   generalize hr2 : Stmt.exec _ (Stmt.rep (Expr.lit 512#15) _) _ = s2
   have h2 : ScanInv s.mem (s1.mem 557#10).toNat 512 s2 := by
+    -- Put the scan loop term back in place of `s2`. Then `rep_inv` applies.
     rw [← hr2]
     -- Before the first iteration, `c` is `c1` (step 0).
     refine rep_inv _ _ _ (ScanInv s.mem (s1.mem 557#10).toNat) _
@@ -804,7 +886,9 @@ theorem free_cell_ok (s : St) :
       · exact hall i (by omega)
   -- The claim reads the grid words of `s`, so it does not need the game words of `s2`.
   obtain ⟨hc2, -, hp2⟩ := h2
+  -- The bound `hc2` closes the first part. It remains to handle a zero word at index `i`.
   refine ⟨hc2, fun i hi hi0 => ?_⟩
+  -- Split on whether the scan stopped at a zero word or visited all 512 indices.
   rcases hp2 with hp2 | hp2
   -- The scan stopped at a zero word.
   · exact hp2
@@ -821,29 +905,35 @@ theorem free_cell_ok (s : St) :
 field cells, and `cells` lists every field cell once. -/
 theorem Inv.full (hi : Inv m g) :
     g.snake.length = board.cols * board.rows ↔ ∀ p, InField p → p ∈ g.snake := by
+  -- Every snake cell is in the field, so the snake is a subset of `cells`.
   have hsub : g.snake ⊆ cells := fun p hp => mem_cells.2 (hi.field p hp)
-  have hlen : cells.length = 20 * 15 := by simp [cells, board]
-  rw [show board.cols * board.rows = cells.length by rw [hlen]; rfl]
+  -- Replace `board.cols * board.rows` with `cells.length` (both equal 300).
+  rw [show board.cols * board.rows = cells.length by simp [cells]]
+  -- Prove both directions with the length bounds of `Nodup` lists.
   refine ⟨fun h p hp => Classical.byContradiction fun hn => ?_, fun h => Nat.le_antisymm
     (hi.nodup.length_le_of_subset hsub) (cells_nodup.length_le_of_subset fun p hp => h p (mem_cells.1 hp))⟩
   -- If `p` is not in the snake, the snake is a subset of `cells.erase p`, so it is too short.
   have := hi.nodup.length_le_of_subset fun q hq =>
     (List.mem_erase_of_ne fun (e : q = p) => hn (e ▸ hq)).2 (hsub hq)
+  -- `cells.erase p` has length `cells.length - 1`, which contradicts
+  -- `h : g.snake.length = cells.length`.
+  have hpos := List.length_pos_of_mem (mem_cells.2 hp)
   rw [List.length_erase_of_mem (mem_cells.2 hp)] at this; omega
 
 /-- When RAM `m` holds an active game `g`, `foodOf m` equals `g.food`. Because the grid shows the
 game, `g.food` is the only field cell holding 6. -/
 theorem Inv.food_eq (hi : Inv m g) (hf : (Game.play g).FoodOk board) : foodOf m = g.food := by
+  -- Unpack the food coordinates and the fact that `g.food` is not in `g.snake`.
   obtain ⟨hx, hy, hs⟩ := hf
+  -- `hi.mem_loc` and `hs` show that `g.food` is the only field cell that holds 6.
   have h6 : ∀ q, InField q → (m (loc q) = 6#16 ↔ q = g.food) := fun q hq => by
-    have := hi.shows q hq
-    -- Four cases: whether `q` is the food and whether `q` is in the snake. In each case,
-    -- `simp_all` reads the grid word at `q` from `this` and uses `hs` (the food is not in the
-    -- snake).
-    by_cases e : q = g.food <;> by_cases hq' : q ∈ g.snake <;> simp_all [Game.at, content_eq]
+    simpa [hi.mem_loc hq] using fun e => e ▸ hs
+  -- Unfold `foodOf`, and split on whether `cells.find?` finds a cell that holds 6.
   unfold foodOf
   cases e : cells.find? fun q => m (loc q) == 6#16 with
+  -- `none` is impossible, because `g.food` is in `cells` and holds 6 (`h6`).
   | none => simpa [h6 _ ⟨hx, hy⟩] using List.find?_eq_none.1 e g.food (mem_cells.2 ⟨hx, hy⟩)
+  -- In the `some q` case, `q` is in `cells` and holds 6, so `h6` gives `q = g.food`.
   | some q => simpa [h6 q (mem_cells.1 (List.mem_of_find?_eq_some e))] using List.find?_some e
 
 /-- Effect of `place_food` on the game words, where `r` is the cell index from `free_cell`
@@ -859,6 +949,7 @@ theorem place_food_code (s : St) {r : Nat} (hr0 : ((env[12]?.getD id s).mem 556#
   -- `gridA_high` and `gridA_game` need the write index to be below 512.
   have hr := (free_cell_ok s).1
   rw [hr0] at hr
+  -- Unfold the call to `place_food` to its body.
   rw [call_eq Fn.placeFood (by decide)]
   -- `run_code` cannot select an `if` branch without knowing the test value, so each case supplies
   -- it. The context stays small: `hr0`, `hr`, `ha`, and the branch hypothesis.
@@ -878,8 +969,13 @@ theorem place_food_ok (s : St) (g : Play) (hi : Inv s.mem g) (hlen : 2 ≤ g.sna
     (hM : ∀ a, GameA a → M a = (env.getD Fn.placeFood id s).mem a) :
     Holds M (if g.snake.length = board.cols * board.rows then .won
       else .play { g with food := foodOf M }) := by
+  -- Run `free_cell` for the candidate index `r < 512`, and for its guarantee: if a grid word is 0,
+  -- the word of `r` is 0.
   obtain ⟨hr, hfree⟩ := free_cell_ok s
   generalize hr0 : ((env[12]?.getD id s).mem 556#10).toNat = r at hr hfree
+  -- A field cell holds 0 if and only if it is outside `g.snake`, because `g.food` is in `g.snake`.
+  have h0 : ∀ q, InField q → (s.mem (loc q) = 0#16 ↔ q ∉ g.snake) := fun q hq => by
+    simpa [hi.mem_loc hq] using fun hns e => hns (e ▸ hf)
   -- Express the game words in `M` with the `if` branch from `place_food_code`. Each case selects a
   -- branch.
   have hcode := fun a ha => (hM a ha).trans (place_food_code s hr0 a ha)
@@ -891,34 +987,39 @@ theorem place_food_ok (s : St) (g : Play) (hi : Inv s.mem g) (hlen : 2 ≤ g.sna
   by_cases hfull : g.snake.length = board.cols * board.rows
   · -- The snake fills the field: no grid word is 0, and `won` becomes 1.
     rw [ite_eq_left hfull]
+    -- Every field cell belongs to the snake by `Inv.full`.
     have hall := hi.full.1 hfull
+    -- Show that the word at `gridA r` is not 0 in both cases: `r` is a wall, or a field cell.
     have hnz : s.mem (gridA r) ≠ 0#16 := by
       by_cases hw : wall r
+      -- Walls hold 5, which is not 0.
       · rw [hi.walls r hw]; decide
+      -- Every field cell is in the snake (`hall`), so by `h0` none holds 0.
       · obtain ⟨hp, he⟩ := hfield hw
-        have := hi.shows _ hp; simp only [Game.at, hall _ hp, ite_true, content_eq] at this
-        rw [he]; simp_all
+        simpa [he, h0 _ hp] using hall _ hp
     -- The branch condition is false, so the code writes only `won`.
     simp only [hnz, ite_false] at hcode
+    -- Prove `won ≠ 0` from the write `won := 1`. Then prove `Pic M .won` for each field cell.
     refine ⟨by rw [hcode won (by decide)]; simp [upd_apply], fun p hp => ?_⟩
     rw [hcode _ (loc_game hp)]
     simpa [upd_apply, names, loc_high hp, Game.at, hall p hp] using hi.shows p hp
   · -- A field cell is free, so the word at `r` is 0, and `r` gets the food.
     rw [ite_eq_right hfull]
+    -- Because the snake does not fill the field, some field cell `p` is outside the snake.
     obtain ⟨p, hp, hn⟩ : ∃ p, InField p ∧ p ∉ g.snake := by simpa using mt hi.full.2 hfull
-    -- Cell `p` is free, so its grid word is 0 (`this`, `hn`, and `p ≠ g.food`).
-    have hz : s.mem (gridA r) = 0#16 := hfree ⟨_, hp.lt, by
-      have := hi.shows p hp
-      simp_all [Game.at, content_eq, show p ≠ g.food from fun e => hn (e ▸ hf)]; exact this⟩
+    -- By `h0` and `hfree`, the grid word at `r` must be 0.
+    have hz : s.mem (gridA r) = 0#16 := hfree ⟨_, hp.lt, (h0 p hp).2 hn⟩
+    -- Walls hold 5, so `r` is not a wall. It indexes a field cell outside the snake.
     have hw : ¬ wall r := fun hw => absurd (hi.walls r hw ▸ hz) (by decide)
     obtain ⟨hq, he⟩ := hfield hw
     have hz' : s.mem (loc (r % 32, r / 32)) = 0#16 := he ▸ hz
-    have hqn : (r % 32, r / 32) ∉ g.snake := fun h => by
-      have := hi.shows _ hq; simp [Game.at, h, content_eq, hz'] at this
+    have hqn : (r % 32, r / 32) ∉ g.snake := (h0 _ hq).1 hz'
     -- The branch condition is true, so the code writes the food word 6 to the cell.
     simp only [he, hz', ite_true] at hcode
+    -- Get `Inv` for `M` through `Inv.place` and `hcode`. Then prove `FoodOk` for the new food cell.
     have hi' := (hi.place hf hq hqn).congr hcode
     have hfo : (Game.play { g with food := (r % 32, r / 32) }).FoodOk board := ⟨hq.1, hq.2, hqn⟩
+    -- `Inv.food_eq` gives `foodOf M = (r % 32, r / 32)`. Then build `Holds`.
     rw [hi'.food_eq hfo]
     exact ⟨hi', hlen, hfo⟩
 
@@ -1007,12 +1108,14 @@ theorem start_code (s : St) (hw0 : s.mem won = 0#16) :
   -- as `s1`.
   generalize hr2 : Stmt.exec _ (Stmt.rep (Expr.lit 3#15) _) _ = s2
   have h2 : DrawInv s1.mem 3 s2 := by
+    -- Put the draw loop term back in place of `s2`. Then `rep_inv` applies.
     rw [← hr2]
     -- Before the first iteration, `set_color` and `clear_screen` keep the words of the game, and
     -- `set 565 0` sets the counter to 0. In the grid part, `run_code` leaves the case
     -- `225 ≤ i ∧ i < 225`, and `omega` shows that this case is impossible.
     refine rep_inv _ _ _ (DrawInv s1.mem) _ (fun j hj st ⟨hc, hw, hg⟩ => ?_)
       ⟨by run_code, by run_code, fun i hi => by run_code; omega⟩
+    -- Convert the loop bound expression into `j < 3` for `omega`.
     replace hj : j < 3 := by simpa [Expr.eval] using hj
     -- The address of the write is `25 + (225 + j)`. `run_code` rewrites it to
     -- `gridA ((225 + j) % 65536)`, and `hj2` rewrites that to `gridA (225 + j)`.
@@ -1023,6 +1126,7 @@ theorem start_code (s : St) (hw0 : s.mem won = 0#16) :
     -- The counter becomes `j + 1`, `won` stays, and the marks extend by one cell. `run_code` reads
     -- the words of `st` through `hg`, with the premise `hi`.
     refine ⟨by run_code, by run_code, fun i hi => ?_⟩
+    -- Split on whether `i` is the cell `225 + j` that this iteration writes, or another cell.
     by_cases e : i = 225 + j
     -- For the cell written in this iteration, `simp` rewrites `i` to `225 + j` using `e`.
     · run_code
@@ -1095,6 +1199,7 @@ free cell. -/
 theorem start_ok (s : St) (hw0 : s.mem won = 0#16) (M : Addr → Word)
     (hM : ∀ a, GameA a → M a = (env.getD Fn.start id s).mem a) :
     Holds M (.play (start board (foodOf M))) := by
+  -- Run `start` up to `place_food` to get the intermediate state `Y` and its game words.
   obtain ⟨Y, e, hg, hh, ht, hw⟩ := start_code s hw0
   -- `place_food_ok` needs `Inv`, a snake with at least 2 cells, and the food inside the snake.
   -- `hM` and `e` supply the game words after `place_food` runs on `Y`.
@@ -1116,10 +1221,13 @@ forms expose the predecessor (`l ++ [a, t]`), the tail-less snake (`l ++ [a]`), 
 forms. -/
 theorem two_cells {s : List Cell} (hlen : 2 ≤ s.length) :
     ∃ l a t h r, s = l ++ [a, t] ∧ l ++ [a] = h :: r ∧ s = h :: (r ++ [t]) := by
+  -- Write `s` as `l1 ++ [t]`. An empty `s` contradicts `2 ≤ s.length`.
   rcases List.eq_nil_or_concat s with e | ⟨l1, t, e⟩
   · simp [e] at hlen
+  -- Write `l1` as `l ++ [a]`. An empty `l1` contradicts `2 ≤ s.length`.
   · rcases List.eq_nil_or_concat l1 with e1 | ⟨l, a, e1⟩
     · simp [e, e1] at hlen
+    -- `l ++ [a]` is nonempty, so write it as `h :: r` and prove the three equations.
     · obtain ⟨h, r, hr⟩ := List.exists_cons_of_length_pos (by simp : 0 < (l ++ [a]).length)
       exact ⟨l, a, t, h, r, by simp [e, e1], hr, by rw [← List.cons_append, ← hr]; simp [e, e1]⟩
 
@@ -1137,7 +1245,10 @@ theorem move_crash (s : St) (htl : (s.mem tail).toNat < 512) (hwon : s.mem won =
   -- `gridA_high` and `gridA_game` need every grid index below 512: `htl` for the tail and `this`
   -- for the next cell. Without these bounds, `run_code` hits the recursion limit.
   have := stepW_lt (s.mem head) (s.mem turn)
+  -- Unfold the call to `move` to its body.
   rw [call_eq Fn.move (by decide)]
+  -- Execute `move` symbolically. `h0`, `h6`, and `hnt` select the crash branch, which calls
+  -- `start`.
   run_code
   -- `X` is the state before the call to `start`.
   exact ⟨_, by run_code, rfl⟩
@@ -1157,6 +1268,7 @@ theorem move_eat (s : St) {n : Nat} (hn : (stepW (s.mem head) (s.mem turn)).toNa
   -- for `n`. Without these bounds, `run_code` hits the recursion limit.
   have := stepW_lt (s.mem head) (s.mem turn)
   rw [hn] at this
+  -- Unfold the call to `move` and run the food branch (`h6`) up to `place_food`.
   rw [call_eq Fn.move (by decide)]
   run_code
   -- `Y` is the state before calling `place_food`, and `run_code` computes each game word.
@@ -1181,6 +1293,7 @@ theorem move_step (s : St) {n tl : Nat} (hn : (stepW (s.mem head) (s.mem turn)).
   -- `n`.
   have := stepW_lt (s.mem head) (s.mem turn)
   rw [hn] at this
+  -- Unfold the call to `move` to its body.
   rw [call_eq Fn.move (by decide)]
   -- The second branch test reads cell `n` after the tail step. Each case gives `simp` this word: 0
   -- from `h0`, or the 0 that the tail step writes when `n = tl`.
@@ -1203,6 +1316,8 @@ the words that `move` reads, and `gridA_idx` rewrites each grid address to `loc`
 theorem move_ok (s : St) (g : Play) (hhold : Holds s.mem (.play g)) (M : Addr → Word)
     (hM : ∀ a, GameA a → M a = (env.getD Fn.move id s).mem a) :
     Holds M (move board g (foodOf M)) := by
+  -- Unpack `Inv`, the snake length, and `FoodOk` (the food cell is in the field and not in the
+  -- snake).
   obtain ⟨hi, hlen, hfx, hfy, hfs⟩ := hhold
   -- `move` overwrites `dir` before reading it and ignores `tick`, so the proof discards their old
   -- values.
@@ -1216,13 +1331,13 @@ theorem move_ok (s : St) (g : Play) (hhold : Holds s.mem (.play g)) (M : Addr �
   have hT := hi.atTail t (by simp [hlt])
   have ht : InField t := hi.field t (by simp [hlt])
   obtain ⟨dt, hdt, hmt⟩ := Marks.last (hlt ▸ hi.marks)
+  -- `next_code` turns `dt` on `t` into the index calculation `stepW (idx t) dt.code = idx a`.
   have hwt : stepW (idx t) dt.code = idx a := by have := next_code t ht dt; rw [hdt] at this; exact this.1
+  -- The indices in `head` and `tail` are below 512, for `move_crash`, `move_eat`, and `move_step`.
   have hhd : (s.mem head).toNat < 512 := by rw [hH]; exact hh.idx_lt
   have htl : (s.mem tail).toNat < 512 := by rw [hT]; exact ht.idx_lt
   -- The tail is not in the rest of the snake, because the cells are distinct.
-  have hne : t ∉ l ++ [a] := fun h' => by
-    have hnd := hi.nodup; rw [hlt, show l ++ [a, t] = (l ++ [a]) ++ [t] by simp] at hnd
-    exact (List.nodup_append.1 hnd).2.2 t h' t (by simp) rfl
+  have hne : t ∉ l ++ [a] := (nodup_concat (by simpa [hlt] using hi.nodup)).2
   -- Specialize `move_crash` to the spec: the next cell is `stepW (idx h) g.turn.code`, and the tail
   -- cell is `loc t`. The two crash cases below supply its three premises.
   have crash := move_crash s htl hwon
@@ -1233,8 +1348,10 @@ theorem move_ok (s : St) (g : Play) (hhold : Holds s.mem (.play g)) (M : Addr �
     hi.change (fun b _ hb => by simp only [upd_apply]; rw [ite_eq_right]; rintro rfl; revert hb; decide)
       ⟨by simp [upd_apply], by simpa [upd_apply, names] using hturn,
         by simpa [upd_apply, names] using hi.words.2.2.1⟩ hi.tickOk
+  -- Relate `Spec.next board h g.turn` to `stepW (idx h) g.turn.code`. Then unfold `Spec.move`.
   have hnext := next_code h hh g.turn
   simp only [Spec.move, hs, List.head?_cons, Option.bind_some]
+  -- Split on whether the head steps off the board (`none`) or to a field cell `n` (`some n`).
   cases hn : next board h g.turn with
   | none =>
     -- The head goes into a wall. The wall word 5 is not 0 and not 6, and a wall is not `loc t`.
@@ -1245,49 +1362,50 @@ theorem move_ok (s : St) (g : Play) (hhold : Holds s.mem (.play g)) (M : Addr �
   | some n =>
     simp only [hn] at hnext ⊢
     have hnf : InField n := hnext.2
-    have hc := hi.shows n hnf
+    -- `hloc` characterizes when `loc n` holds 0 or 6 in terms of `g.snake` and `g.food`.
+    have hloc := hi.mem_loc hnf
     -- The next cell is `n`, so its grid word is `loc n`.
     simp only [hnext.1, gridA_idx] at crash
     by_cases hf : n = g.food
     · -- The head goes into the food: the head step, then `place_food` runs.
       rw [ite_eq_left hf]
       have hns : n ∉ g.snake := hf ▸ hfs
-      have h6 : s.mem (loc n) = 6#16 := by simpa [Game.at, hns, ← hf, content_eq] using hc
-      -- Apply `move_eat` with the index of `n`. Then `simp only` rewrites the words of `Y` into
-      -- the spec form that `Inv.head_step` expects.
-      obtain ⟨Y, hY, e⟩ := move_eat s (by rw [hH, hturn, hnext.1]) hhd (by rw [gridA_idx]; exact h6)
+      -- Apply `move_eat` at cell `n`. `hloc.2` gives `s.mem (loc n) = 6#16`. Then `simp only`
+      -- rewrites the words of `Y` into spec form for `Inv.head_step`.
+      obtain ⟨Y, hY, e⟩ := move_eat s (by rw [hH, hturn, hnext.1]) hhd
+        (by rw [gridA_idx]; exact hloc.2.2 ⟨hns, hf⟩)
       simp only [hH, hturn, hnext.1, gridA_idx] at hY
+      -- `Inv.head_step` gives `Inv` for `Y`. Then `place_food_ok` places the new food.
       have hi2 := (Inv.head_step (g := { g with dir := g.turn }) hi1 hs hn hns).congr hY
       have := place_food_ok Y _ hi2 (by simp [hs]) (by simp [hf]) M
         fun a ha => (hM a ha).trans (congrFun e a)
       simpa [hs] using this
     rw [ite_eq_right hf]
+    -- `g.snake.dropLast` equals `l ++ [a]` by `hr : l ++ [a] = h :: r`.
     have hdl : (h :: (r ++ [t])).dropLast = l ++ [a] := by rw [hr, ← List.cons_append, List.dropLast_concat]
     by_cases hb : n ∈ (h :: (r ++ [t])).dropLast
     · -- The head goes into the body: the word of `n` is a mark, and `n` is not the tail cell.
       rw [ite_eq_left hb]
-      simp [Game.at, hs ▸ (List.dropLast_sublist _).subset hb, content_eq] at hc
-      obtain ⟨X, hX, e⟩ := crash hc.1 hc.2 fun e => hne ((loc_inj hnf ht).1 e ▸ hdl ▸ hb)
+      -- `n` is in `g.snake`, so `hloc` shows that its grid word is neither 0 nor 6. As a result,
+      -- `crash` applies.
+      have hns : n ∈ g.snake := hs ▸ (List.dropLast_sublist _).subset hb
+      obtain ⟨X, hX, e⟩ := crash (by simp [hloc.1, hns]) (by simp [hloc.2, hns])
+        fun e => hne ((loc_inj hnf ht).1 e ▸ hdl ▸ hb)
       exact start_ok X hX M fun a ha => (hM a ha).trans (congrFun e a)
     · -- The head goes into a free cell, or into the cell that the tail leaves: the tail step,
       -- then the head step.
       rw [ite_eq_right hb]
       have hna : n ∉ l ++ [a] := hdl ▸ hb
-      -- Cell `n` does not hold the food word 6. With word 6, `hc` says that `n` shows the food.
-      -- Because `n` is not the food (`hf`), `n` shows the snake or nothing. Splitting on
-      -- `n ∈ g.snake` gives `simp` each of those two cases.
-      have h6 : s.mem (loc n) ≠ 6#16 := fun h6 => by
-        by_cases hn' : n ∈ g.snake <;> simp [Game.at, hn', hf, content, h6] at hc
       -- Cell `n` either holds 0 or equals the tail cell. A cell outside the snake is empty.
       have h0 : s.mem (loc n) = 0#16 ∨ n = t := by
         by_cases hnt : n = t
         · exact .inr hnt
-        · have : n ∉ g.snake := by simpa [hlt, hnt] using hna
-          exact .inl (by simpa [Game.at, this, hf, content_eq] using hc)
-      -- Apply `move_step` with the indices of `n` and `t`. `h0.imp_right` turns the `n = t`
-      -- branch of `h0` into an equality of indices.
+        · exact .inl (hloc.1.2 ⟨by simpa [hlt, hnt] using hna, hf⟩)
+      -- Apply `move_step` to indices `n` and `t`. `hloc.2` rules out 6 because `n ≠ g.food`.
+      -- `h0.imp_right` turns the `n = t` branch of `h0` into an index equality.
       have hcode := move_step s (by rw [hH, hturn, hnext.1]) (by rw [hT]) ht.idx_lt hhd
-        (by rw [gridA_idx]; exact h6) (by rw [gridA_idx]; exact h0.imp_right fun e => by rw [e])
+        (by rw [gridA_idx]; simp [hloc.2, hf])
+        (by rw [gridA_idx]; exact h0.imp_right fun e => by rw [e])
       -- Express the post-`move` words in spec terms. The new `tail` steps from `t` along its mark:
       -- `dt.code + 1 - 1` simplifies to `dt.code`, and `hwt` yields `idx a`.
       simp only [hH, hT, hturn, hnext.1, gridA_idx, hmt, BitVec.add_sub_cancel, hwt] at hcode
@@ -1308,7 +1426,9 @@ in `loop` yield one value of `turn`, not four nested `if`s on the state. -/
 theorem exec_cond_set (env : List (St → St)) (c e : Expr) (a : Addr) (s : St) :
     (Stmt.ite c (.seq (.set a e) .skip) .skip).exec env s =
       { s with mem := upd s.mem a (if c.eval s.mem ≠ 0 then e.eval s.mem else s.mem a) } := by
+  -- Unfold `Stmt.exec` on `ite` and split on whether `c.eval s.mem ≠ 0` holds.
   simp only [Stmt.exec]; split
+  -- In the true branch, both sides update `a` to `e.eval s.mem`.
   · rfl
   -- Writing the old word changes nothing. `split` makes one goal for each `if` branch in `upd`,
   -- and `simp_all` closes each goal with its branch condition.
@@ -1329,15 +1449,20 @@ theorem loop_ok (s : St) (G : Game) (key : Word) (hhold : Holds s.mem G) :
       (match (generalizing := false) G with
        | .play g => frame board g key (foodOf (env.getD 17 id { s with mem := upd s.mem 571#10 key }).mem)
        | .won => .won) := by
+  -- Unfold procedure 17 (`loop`). `exec_cond_set` changes each of the four button tests into a
+  -- write of a conditional value.
   rw [call_eq 17 (by decide)]
   simp only [body, prog, List.getD_cons_succ, List.getD_cons_zero, Stmt.exec.eq_5, exec_cond_set]
   -- `X` is the state after the button tests and `step_random`, and `R` is the state after `wait`.
   generalize hX : Stmt.exec _ (Stmt.call 11) _ = X
   generalize hR : Stmt.exec _ (Stmt.call 4) _ = R
+  -- Up to `X`, the code writes only `turn` and non-game words. Every other game word keeps its
+  -- value from `s`.
   have hX1 : ∀ a, GameA a → a ≠ turn → X.mem a = s.mem a := fun a ha h => by rw [← hX]; run_code
   -- `simp` cannot discharge the `GameA a` premise of `hX1`, so provide `tick` and `won` in `X` to
   -- `run_code` explicitly.
   have hXk := hX1 tick (by decide) (by decide); have hXw := hX1 won (by decide) (by decide)
+  -- Split on whether the game is won or in play.
   cases G with
   | won =>
     -- Because `won` is nonzero, `move` does not run and only `turn` and `tick` change. The claim
@@ -1351,6 +1476,8 @@ theorem loop_ok (s : St) (G : Game) (key : Word) (hhold : Holds s.mem G) :
     all_goals try have hgp := hgrid p hp
     all_goals run_code
   | play g =>
+    -- Unpack `Inv`, the snake length, `FoodOk`, the game words, and the tick bounds before the
+    -- frame step.
     obtain ⟨hi, hlen, hf⟩ := hhold
     obtain ⟨hd, htu, hk, hw0⟩ := hi.words
     obtain ⟨ht1, ht2⟩ := hi.tickOk
@@ -1363,19 +1490,23 @@ theorem loop_ok (s : St) (G : Game) (key : Word) (hhold : Holds s.mem G) :
         key_bit key 5 32 (by decide), steer, List.foldl, Dir.bit]
       by_cases b2 : key[2] <;> by_cases b3 : key[3] <;> by_cases b4 : key[4] <;>
         by_cases b5 : key[5] <;> rcases g.dir with _ | _ | _ | _ <;> simp [b2, b3, b4, b5, Dir.code, Dir.back]
+    -- Show that the words below 539 and `won` are not `tick`, and that `X` keeps them from `s`.
     have hXo : ∀ a, GameA a → a.toNat < 539 ∨ a = won → a ≠ tick ∧ X.mem a = s.mem a := fun a ha h =>
       ⟨by rintro rfl; revert h; decide, hX1 a ha (by rintro rfl; revert h; decide)⟩
     -- `Inv.change` needs the `dir` word of the new state. `X` preserves `dir`, and `hd` gives its
     -- value.
     have hXd : X.mem dir = g.dir.code := (hX1 _ (by decide) (by decide)).trans hd
+    -- Unfold `Spec.frame` to expose the `if g.tick = 1` branch.
     simp only [frame]
     by_cases h1 : g.tick = 1
     · -- The tick expires, so `move` runs on the state with `tick` equal to 15.
       simp only [h1, ite_true]
+      -- Update `Inv` for `turn := steer g key` and `tick := board.speed` before calling `move`.
       have hS : Inv (upd (upd X.mem tick 0#16) tick 15#16)
           { g with turn := steer g key, tick := board.speed } :=
         hi.change (fun a ha h => by have := hXo a ha h; run_code)
           ⟨by run_code, by run_code, by simp [upd_apply, board]⟩ ⟨by decide, by decide⟩
+      -- Apply `move_ok` to the updated state with `R.mem` as the memory after `wait`.
       exact move_ok ⟨upd (upd X.mem tick 0#16) tick 15#16, X.out⟩ _ ⟨hS, hlen, hf⟩ R.mem
         fun a ha => by rw [← hR]; run_code
     · -- The tick decreases by one.
@@ -1386,6 +1517,8 @@ theorem loop_ok (s : St) (G : Game) (key : Word) (hhold : Holds s.mem G) :
         apply BitVec.eq_of_toNat_eq; simp [board] at ht2 ⊢; omega
       have hnz : BitVec.ofNat 16 (g.tick - 1) ≠ 0#16 := by
         intro h; have := congrArg BitVec.toNat h; simp [board] at this ht2; omega
+      -- Update `Inv` with `turn := steer g key` and `tick := g.tick - 1`. The snake length and food
+      -- stay unchanged.
       refine ⟨hi.change (fun a ha h => by have := hXo a ha h; rw [← hR]; run_code)
         ⟨by rw [← hR]; run_code, by rw [← hR]; run_code, by rw [← hR]; run_code⟩ ⟨by omega, by omega⟩,
         hlen, hf⟩
@@ -1396,22 +1529,27 @@ theorem loop_ok (s : St) (G : Game) (key : Word) (hhold : Holds s.mem G) :
 `follows` uses this theorem. -/
 theorem setup_ok (keys : Nat → Word) :
     Holds (prog.state keys 0).mem (.play (start board (foodOf (prog.state keys 0).mem))) := by
+  -- Run `setup` from the zero memory up to its tail call of `start`. `won` stays 0.
   obtain ⟨X, hX, e⟩ : ∃ X : St, X.mem won = 0#16 ∧ prog.state keys 0 = env.getD Fn.start id X := by
-    -- `prog.setup` is `skip; call 16`, because `setup` is procedure 16. `show` restates
-    -- `prog.state keys 0` as executing this statement from zeroed memory.
-    show ∃ X : St, _ ∧ (Stmt.seq .skip (.call 16)).exec env ⟨fun _ => 0, []⟩ = _
-    rw [Stmt.exec.eq_5, Stmt.exec.eq_1, Stmt.exec.eq_8, call_eq 16 (by decide)]
+    -- `prog.state keys 0` equals `env.getD 16 id ⟨fun _ => 0, []⟩` because procedure 16 is `setup`.
+    show ∃ X : St, _ ∧ env.getD 16 id ⟨fun _ => 0, []⟩ = _
+    -- Unfold procedure 16 and execute `setup` up to its call to `start`.
+    rw [call_eq 16 (by decide)]
     run_code
     -- `X` is the state before `call start`. `init` and the `random` write preserve `won`, so `won`
     -- stays 0 from the zero-initialized memory.
     exact ⟨_, by run_code, rfl⟩
+  -- Apply `start_ok` to `X`, and rewrite `prog.state keys 0` with `e`.
   exact start_ok X hX _ fun a _ => by rw [e]
 
 /-- `Holds` implies both parts of the claim: food sits on a free field cell, and the grid displays
 the game. `Pic` is `Shows` phrased with address `loc p`. -/
 theorem Holds.claim {G : Game} (h : Holds m G) : G.FoodOk board ∧ Shows board grid m G := by
+  -- Convert `Pic m G` (indexed by `loc (x, y)`) into `Shows board grid m G` (indexed by
+  -- `grid + 32 * y + x`).
   have pic : Pic m G → Shows board grid m G := fun hp x hx y hy => by
     simpa [loc, gridA, Nat.add_assoc] using hp (x, y) ⟨hx, hy⟩
+  -- Split on whether the game is in play or won to extract `FoodOk` and `Pic`.
   cases G with
   | play g => exact ⟨h.2.2, pic h.1.shows⟩
   | won => exact ⟨trivial, pic h.2⟩
@@ -1421,9 +1559,13 @@ frame `k`. The proof uses induction on frames: `setup_ok` establishes `Holds` at
 `loop_ok` steps from frame `k` to frame `k + 1`. -/
 theorem follows : Claim := by
   intro keys
+  -- Choose `foodOf` at each frame `k` as the food sequence of the spec, then reduce to `Holds`.
   refine ⟨fun k => foodOf (prog.state keys k).mem, fun k => Holds.claim ?_⟩
+  -- Induct on the frame number `k`.
   induction k with
+  -- Frame 0 comes from `setup_ok`.
   | zero => exact setup_ok keys
+  -- `loop_ok` gives frame `k + 1` from frame `k`.
   | succ k ih => exact loop_ok _ _ (keys k) ih
 
 end Snake.Correct
