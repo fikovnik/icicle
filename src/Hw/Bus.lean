@@ -82,8 +82,11 @@ goals: bit 0 and bit `i + 1`. Then `simp` simplifies the two sides with the two 
 core lemmas about `concat`, and `ih`. -/
 @[simp] theorem getElem_eq_toBitVec (a : Bus Bool n) (i : Nat) (h : i < n) :
     a[i] = a.toBitVec[i] := by
+  -- Generalize `i`, because the induction step looks up bit `i - 1` of the tail `xs`.
   induction a generalizing i with
+  -- No index `i` satisfies `i < 0` on `nil`.
   | nil => omega
+  -- Case split on `i`: bit 0 is wire `x`, and `ih` on `xs` proves bit `i + 1`.
   | cons x xs ih => cases i <;> simp [ih]
 
 /-- The bus with `f i` as wire `i`. `i.succ` is `i + 1` as a value of `Fin (n + 1)`. -/
@@ -95,8 +98,11 @@ def ofFn : (n : Nat) → (Fin n → α) → Bus α n
 `cases i`, the same as the proof of the law of `a[i]`. -/
 @[simp] theorem getElem_ofFn (f : Fin n → Bool) (i : Nat) (h : i < n) :
     (ofFn n f).toBitVec[i] = f ⟨i, h⟩ := by
+  -- Generalize `i`, because the induction step looks up bit `i - 1` of the `n`-bit bus.
   induction n generalizing i with
+  -- No index `i` satisfies `i < 0`.
   | zero => omega
+  -- Case split on `i`: bit 0 is `f 0`, and `ih` with `i.succ` proves bit `i + 1`.
   | succ n ih => cases i <;> simp [ofFn, ih]
 
 /-! ## Traversals -/
@@ -116,8 +122,11 @@ def zipWithM {n : Nat} (f : α → β → Circuit V γ) : Bus α n → Bus β n 
 induction on `a`, then `cases i`, the same as the proof of the law of `a[i]`. -/
 @[simp] theorem getElem_eval_mapM (f : Bool → Circuit Bool Bool) (a : Bus Bool n) (i : Nat)
     (h : i < n) : (mapM f a).eval.toBitVec[i] = (f a.toBitVec[i]).eval := by
+  -- Generalize `i`, because the induction step looks up bit `i - 1` of the tail `xs`.
   induction a generalizing i with
+  -- No index `i` satisfies `i < 0` on `nil`.
   | nil => omega
+  -- Case split on `i`: bit 0 is `f x`, and `ih` on `xs` proves bit `i + 1`.
   | cons x xs ih => cases i <;> simp [mapM, ih]
 
 /-- The law of `zipWithM`: bit `i` of the result is `f` applied to bit `i` of `a` and of `b`.
@@ -126,8 +135,12 @@ thus `induction a` also generalizes `b`. In the step, `cases b` gives `b` the fo
 @[simp] theorem getElem_eval_zipWithM (f : Bool → Bool → Circuit Bool Bool) (a b : Bus Bool n)
     (i : Nat) (h : i < n) :
     (zipWithM f a b).eval.toBitVec[i] = (f a.toBitVec[i] b.toBitVec[i]).eval := by
+  -- Generalize `i`, because the induction step looks up bit `i - 1` of the tails.
   induction a generalizing i with
+  -- No index `i` satisfies `i < 0` on `nil`.
   | nil => omega
+  -- `cases b` makes `b` a `cons`, thus `zipWithM` unfolds. Then case split on `i`, and `ih` proves
+  -- bit `i + 1`.
   | cons x xs ih => cases b; cases i <;> simp [zipWithM, ih]
 
 /-! ## Gates on buses
@@ -200,7 +213,10 @@ rewrites each test `= 0` to a test on a natural number. The number of `cons x xs
 `xs.toBitVec.toNat * 2` plus bit 0, and `Nat.mul_eq_zero` removes the factor 2. -/
 @[simp] theorem eval_isZero (a : Bus Bool n) : (isZero a).eval = decide (a.toBitVec = 0) := by
   induction a with
+  -- The empty bus has the value `0#0`, thus `= 0` is `true`, the same as the constant wire.
   | nil => rfl
+  -- `BitVec.toNat_eq` rewrites `= 0` to `xs.toBitVec.toNat * 2 + ... = 0`, and `Nat.mul_eq_zero`
+  -- splits it into `xs = 0` (`ih`) and `x = false`.
   | cons x xs ih => simp [isZero, ih, BitVec.toNat_eq, Nat.mul_eq_zero]
 
 /-! ## Wiring

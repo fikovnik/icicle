@@ -85,7 +85,9 @@ goal is the induction hypothesis `ih` at the value of the new wire. -/
 @[simp] theorem eval_bind (m : Circuit Bool α) (f : α → Circuit Bool β) :
     (m >>= f).eval = (f m.eval).eval := by
   induction m with
+  -- With no cells, both sides reduce directly to `(f a).eval`.
   | ret a => rfl
+  -- The two sides evaluate `c` and pass `c.eval` to `rest`. This is `ih` at `c.eval`.
   | cell c rest ih => exact ih c.eval
 
 end Circuit

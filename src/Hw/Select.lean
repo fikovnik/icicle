@@ -58,7 +58,10 @@ defines `BitVec.nil` as 0, thus `rfl` proves the two sides equal. In the step, `
     (f : BitVec k → Circuit Bool (Bus Bool n)) :
     (select s f).eval.toBitVec = (f s.toBitVec).eval.toBitVec := by
   induction s with
+  -- With no select wires, `select` returns `f 0#0` and `nil.toBitVec` is definitionally `0#0`.
   | nil => rfl
+  -- Case split on bit 0 (`x`). Then `eval_mux2` selects the half of the table for `x`, and `ih`
+  -- proves the goal for `xs`.
   | cons x xs ih => cases x <;> simp [select, ih]
 
 /-! ## Examples -/

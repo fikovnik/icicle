@@ -78,6 +78,8 @@ for `i + 1 < n` and one goal for `i + 1 ≥ n`. Core states bit `i` of `x >>> 1`
 `BitVec.getLsbD_eq_decide_getElem` show that bit `i` of the right side is 0. -/
 @[simp] theorem Bus.toBitVec_shr (b : Bus Bool n) :
     (Bus.shr false b).toBitVec = b.toBitVec >>> 1 := by
+  -- Compare bit `i`. `Nat.add_comm` rewrites `1 + i` from `>>> 1` to `i + 1`, and
+  -- `getLsbD_eq_decide_getElem` proves that bit `n - 1` of the right side is 0.
   ext i h; by_cases hi : i + 1 < n <;>
     simp [Bus.shr, hi, Nat.add_comm 1 i, BitVec.getLsbD_eq_decide_getElem]
 
@@ -127,7 +129,9 @@ In each goal, `simp` evaluates the bits of `o`, the control wire, and the leaf. 
 lemmas. -/
 @[simp] theorem eval_alu (op : Bus Bool 3) (a b : Bus Bool n) :
     (alu op a b).eval.toBitVec = (AluOp.ofCode op.toBitVec).eval a.toBitVec b.toBitVec := by
+  -- Simplify with the laws of the gates, the adder, and `select` to a `match` on `op.toBitVec`.
   simp [alu]
+  -- Abstract `op.toBitVec` as `o`. Then `match` splits the goal into the eight operation codes.
   generalize op.toBitVec = o
   match o with
   -- 0 `ltu`: the carry out of `a + ~~~b + 1` is 0 if and only if `a < b`.

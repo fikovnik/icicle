@@ -67,7 +67,10 @@ theorem carry_concat (i : Nat) (x y : BitVec n) (a b c : Bool) :
     BitVec.carry (i + 1) (x.concat a) (y.concat b) c =
       BitVec.carry i x y (BitVec.adcb a b c).1 := by
   induction i with
+  -- At bit 0, `carry_succ` unfolds the two carries to bit 0 of the inputs. The result agrees with
+  -- `(adcb a b c).1`.
   | zero => simp [BitVec.carry_succ, BitVec.adcb]
+  -- Use `rw`, not `simp`, to let `ih` rewrite the inner carry before `simp` rewrites `concat`.
   | succ i ih => rw [BitVec.carry_succ, ih, BitVec.carry_succ]; simp
 
 /-- This lemma splits the sum `x.concat a + y.concat b + c` at bit 0. Bit 0 is the sum bit of
@@ -109,8 +112,12 @@ Then `eval_fullAdder`, `ih`, and the two lemmas about `BitVec` show that the two
     (adder a b c).eval.1 = BitVec.carry n a.toBitVec b.toBitVec c ∧
       (adder a b c).eval.2.toBitVec =
         a.toBitVec + b.toBitVec + (BitVec.ofBool c).setWidth n := by
+  -- Generalize `c`, because the induction step uses the carry out of bit 0 as the new carry in.
   induction a generalizing c with
+  -- Case split on `b`: it is also `nil`, and each 0-bit vector is 0 by `BitVec.of_length_zero`.
   | nil => cases b; simp [adder, BitVec.of_length_zero]
+  -- Case split on `b`: it is also `cons`. Combine bit 0 (`eval_fullAdder`) with `ih` through
+  -- `carry_concat` and `add_concat`.
   | cons x xs ih => cases b; simp [adder, ih, carry_concat, add_concat]
 
 /-! ## Examples -/
