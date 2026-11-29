@@ -175,7 +175,8 @@ def const (x : BitVec n) : Circuit V (Bus V n) := mapM Hw.const (ofFn n fun i =>
     (xor2 a b).eval.toBitVec = a.toBitVec ^^^ b.toBitVec := by
   ext i; simp [xor2]
 
-/-- `Bus.mux2` selects either `a` or `b`. In the proof, `cases s` splits on the two values of `s`. -/
+/-- `Bus.mux2` selects either `a` or `b`. In the proof, `simp` cannot simplify bit `i` of an `if`
+over an unknown `s`. Running `cases s` turns `s` into a constant so the `if` reduces. -/
 @[simp] theorem eval_mux2 (s : Bool) (a b : Bus Bool n) :
     (mux2 s a b).eval.toBitVec = if s then a.toBitVec else b.toBitVec := by
   ext i; cases s <;> simp [mux2]

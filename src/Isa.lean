@@ -148,10 +148,15 @@ def encode : Instr → Word
   | .sw     => 0x000D
   | .ret    => 0x000E
 
-/-- Round-trip property: `decode` inverts `encode`. An operation word is a closed term, so
-`decide` evaluates it. For `alu op`, `cases op` gives eight closed words, and `decide`
-evaluates each one. A constructor with a field needs two or three rewrites of an appended word:
-the most significant bit, the kind (not for `push`), and the field.
+/-- `decode` is a left inverse of `encode`.
+An operation word is a closed term, so `decide` evaluates it. For `alu op`, `cases op` gives
+eight closed words, and `decide` evaluates each one. A constructor with a field needs two or
+three rewrites of an appended word: the most significant bit, the kind (not for `push`), and
+the field.
+
+One `case` line handles the four constructors with a 12-bit field, because their proofs are the
+same. After the rewrites, `rfl` reduces the tests on the constant widths and kinds. Then
+`all_goals decide` closes each of the seven remaining goals: the constructors with no field.
 This is a `simp` lemma, so `simp [step]` decodes the words of a concrete program. -/
 @[simp] theorem decode_encode (i : Instr) : decode (encode i) = i := by
   cases i
@@ -272,40 +277,42 @@ false and the proof fails. Two examples:
   `step` writes to address `0x10`.
 
 The property does not detect an entry that is too large, because a larger entry only makes the
-premise `h` stronger.
+premise `hneeds` stronger.
+
+No other proof uses `step_frame`. It serves as a test of the `needs` table.
 
 Proof steps:
 
 * `unfold step` replaces `step` with its definition on both sides of the equation.
-* `generalize decode (rom pc) = i at h ⊢` abstracts the instruction as `i` in both the goal and
-  `h`. As a result, the case split on `i` also rewrites `h`.
+* `generalize decode (rom pc) = i at hneeds ⊢` abstracts the instruction as `i` in both the
+  goal and `hneeds`. As a result, the case split on `i` also rewrites `hneeds`.
 * `cases i` splits into one case per instruction. The proof groups the cases by how many words
   each instruction reads.
-* `match xs, h with | _ :: _, _ => rfl` matches `xs` against the pattern "one word or more".
-  Because the `match` binds `xs` and `h` together, the pattern for `xs` also specializes `h`.
-  The empty stack needs no arm, because Lean sees that `h` becomes `1 ≤ 0`. The pattern
-  `_ :: _ :: _` handles "two words or more" in the same way.
+* `match xs, hneeds with | _ :: _, _ => rfl` matches `xs` against the pattern "one word or
+  more". Because the `match` binds `xs` and `hneeds` together, the pattern for `xs` also
+  specializes `hneeds`. The empty stack needs no arm, because Lean sees that `hneeds` becomes
+  `1 ≤ 0`. The pattern `_ :: _ :: _` handles "two words or more" in the same way.
 * `rfl` closes each case because both sides reduce to the same state. The reduction uses the
   definition of `++`: `(x :: xs) ++ t` equals `x :: (xs ++ t)`. -/
 theorem step_frame (rom : PAddr → Word) (n : Nat) (pc : PAddr) (xs t : List Word)
-    (ram : DAddr → Word) (h : (decode (rom pc)).needs ≤ xs.length) :
+    (ram : DAddr → Word) (hneeds : (decode (rom pc)).needs ≤ xs.length) :
     step rom n ⟨pc, xs ++ t, ram⟩ =
       { step rom n ⟨pc, xs, ram⟩ with stack := (step rom n ⟨pc, xs, ram⟩).stack ++ t } := by
   unfold step
-  generalize decode (rom pc) = i at h ⊢
+  generalize decode (rom pc) = i at hneeds ⊢
   cases i with
   -- These instructions read no words.
   | push _ | jmp _ | call _ | nop => rfl
   -- These instructions read one word.
-  | jz _ | swa _ | drop | dup | lw => match xs, h with | _ :: _, _ => rfl
+  | jz _ | swa _ | drop | dup | lw => match xs, hneeds with | _ :: _, _ => rfl
   | alu op =>
     cases op with
     -- `not` and `shr` read one word.
-    | not | shr => match xs, h with | _ :: _, _ => rfl
+    | not | shr => match xs, hneeds with | _ :: _, _ => rfl
     -- The other six operations read two words.
-    | add | sub | and | or | eq | ltu => match xs, h with | _ :: _ :: _, _ => rfl
+    | add | sub | and | or | eq | ltu => match xs, hneeds with | _ :: _ :: _, _ => rfl
   -- These instructions read two words.
-  | dup2nd | sw | ret => match xs, h with | _ :: _ :: _, _ => rfl
+  | dup2nd | sw | ret => match xs, hneeds with | _ :: _ :: _, _ => rfl
 
 /-- One instruction on a stack of known shape needs no lemma. Here `sw` runs on `v :: p :: s`,
 with value `v` above address `p`. `rw [step, h, decode_encode]` unfolds `step`, rewrites

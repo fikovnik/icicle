@@ -118,9 +118,10 @@ def Computer.fn (r : Regs) (io : BitVec 2 → Word) (x ir c m : Word) : Computer
 /-! ## The circuit computes the model -/
 
 /-- The `eval` lemma for `range`: the two output wires compute the two `Nat` range tests on `a`.
-`Prod.ext` creates one goal per wire, and `Bool.eq_iff_iff` converts each goal into an
-equivalence of propositions. `simp` rewrites each zero test as a `Nat` division fact on `a`, for
-example `a / 2 ^ 10 % 2 ^ 6 = 0`. Then `omega` proves both equivalences. -/
+`refine Prod.ext ?_ ?_` applies `Prod.ext` and turns each `?_` into a separate goal, one for
+each wire. `Bool.eq_iff_iff` converts each goal into an equivalence of propositions. `simp`
+rewrites each zero test as a `Nat` division fact on `a`, for example `a / 2 ^ 10 % 2 ^ 6 = 0`.
+Then `omega` proves both equivalences. -/
 theorem eval_range (a : Bus Bool 16) : (range a).eval = (decide (a.toBitVec.toNat < 1024),
     decide (1024 ≤ a.toBitVec.toNat ∧ a.toBitVec.toNat < 1028)) := by
   refine Prod.ext ?_ ?_ <;> rw [Bool.eq_iff_iff] <;>
@@ -135,10 +136,13 @@ The proof has five steps:
    tests.
 2. `M` is the multiplexed data word after the range tests, and `S` is the adder sum. `hs` proves
    `S = sp - 1`: `BitVec.sub_eq_add_neg` rewrites `sp - 1` as `sp + -1`, which matches the adder.
-   `o` is the CPU output. `eval_cpu` with `hs` gives `h`, which equates `o` to `Hw.cycle` on `M`.
-3. `hm` equates the model read (`Computer.data` on `m`) with the circuit read. `by_cases` creates
-   one goal for each branch of `data`. Without this case split, the `if` expressions on each side
-   have different `Decidable` instances, and `simp` does not close the goal.
+   `o` is the CPU output. `eval_cpu` with `hs` gives `hcpu`, which equates `o` to `Hw.cycle` on
+   `M`. `generalize hM : e = M` replaces expression `e` with a fresh variable `M` and records the
+   equation as `hM`.
+3. `hm` equates the model read (`Computer.data` on `m`) with the circuit read. The proof splits
+   the address into the three ranges of the memory map: data memory, port registers, and all
+   other addresses. This split keeps the ranges explicit for the reader. Calling `simp` then
+   `rfl` also closes the goal, but `rfl` must then unify the `Decidable` instances of the tests.
 4. `rw` unfolds `Computer.cycle` and rewrites it in terms of `o`. `cases` splits on `dataWe`
    because `Option.bind` reduces only on a known `Bool`. `simp` then normalizes both sides with
    the component `eval` lemmas, and `hs` supplies the stack memory read address. Only the port
@@ -152,13 +156,13 @@ theorem eval_computer (r : RegsB Bool) (io : BitVec 2 → Bus Bool 16) (x ir c m
     (computer r io x ir c m).eval.toOut = Computer.cycle r.toRegs (fun i => (io i).toBitVec)
       x.toBitVec ir.toBitVec c.toBitVec m.toBitVec := by
   -- Step 1.
-  simp only [computer, Circuit.eval_bind, Circuit.eval_pure, eval_range]
+  simp only [computer, Circuit.eval_bind, eval_range]
   -- Step 2.
   generalize hM : (Bus.mux2 _ m _).eval = M
   generalize hS : (adder r.sp _ _).eval.snd = S
   have hs : S.toBitVec = r.sp.toBitVec - 1 := by simp [← hS, BitVec.sub_eq_add_neg]
-  have h := eval_cpu r S ir c M hs
-  generalize (cpu r S ir c M).eval = o at h ⊢
+  have hcpu := eval_cpu r S ir c M hs
+  generalize (cpu r S ir c M).eval = o at hcpu ⊢
   -- Step 3. One goal for each branch of `data`.
   have hm : Computer.data (fun _ => m.toBitVec) (fun i => (io i).toBitVec) r.toRegs.t =
       M.toBitVec := by
@@ -172,7 +176,7 @@ theorem eval_computer (r : RegsB Bool) (io : BitVec 2 → Bus Bool 16) (x ir c m
       -- Every other address: both sides evaluate to 0.
       · simp [h1, h2]
   -- Step 4. One goal for each value of `dataWe`. After `simp`, only the port registers stay open.
-  rw [Computer.cycle, hm, ← h]
+  rw [Computer.cycle, hm, ← hcpu]
   cases hw : o.dataWe <;> simp [hw, hs, Computer.OutB.toOut, PortB.toPort, OutB.toOut,
     RegsB.toRegs]
   -- Step 5. One goal for each of the four port registers.
@@ -206,11 +210,11 @@ holds before each instruction. The stream `x` supplies input word `x i` at edge 
 by induction on `k`, generalized over the state `s` and the input stream `x`:
 
 * `k = 0`: no edges and no instructions run. Both sides equal `s.abs`.
-* `k + 1`: `Computer.tick_tick` gives the first instruction from the first two edges (`h1`) and
-  restores the fetch phase (`h2`). `rw` rewrites `2 * (k + 1)` as `2 * k + 2` and unfolds the
-  two edges and the first ISA step. `← h1` replaces the next ISA state with the computer state
-  after two edges. Applying `ih` to this state and the shifted stream closes the goal. Here
-  `2 * (i + 1) + 1` and `2 * i + 1 + 2` are definitionally equal. -/
+* `k + 1`: `Computer.tick_tick` gives the first instruction from the first two edges (`hstep`)
+  and restores the fetch phase (`hphase`). `rw` rewrites `2 * (k + 1)` as `2 * k + 2` and
+  unfolds the two edges and the first ISA step. `← hstep` replaces the next ISA state with the
+  computer state after two edges. Applying `ih` to this state and the shifted stream closes the
+  goal. Here `2 * (i + 1) + 1` and `2 * i + 1 + 2` are definitionally equal. -/
 theorem run_computer (rom : BitVec 11 → Word) (x : Nat → Word) (s : Computer.State) (k : Nat)
     (hp : s.regs.phase = false)
     (hok : ∀ j, j < k → StackOk 255 (Computer.program rom) 1028
@@ -221,12 +225,16 @@ theorem run_computer (rom : BitVec 11 → Word) (x : Nat → Word) (s : Computer
   induction k generalizing s x with
   | zero => rfl
   | succ k ih =>
-    obtain ⟨h1, h2⟩ := Computer.tick_tick rom (x 0) (x 1) s hp (hok 0 (by omega))
-    rw [Nat.mul_succ, Computer.run, Computer.run, Ports.run, ← h1]
-    apply ih _ _ h2
+    -- `obtain` destructures the conjunction from `tick_tick` and names both parts.
+    obtain ⟨hstep, hphase⟩ := Computer.tick_tick rom (x 0) (x 1) s hp (hok 0 (by omega))
+    rw [Nat.mul_succ, Computer.run, Computer.run, Ports.run, ← hstep]
+    apply ih _ _ hphase
     -- After the two edges, the precondition for instruction `j` is `hok` at `j + 1`.
     intro j hj
-    rw [h1]
+    -- `rw [hstep]` replaces the computer state after two edges with the ISA state after one step.
+    -- Then `hok (j + 1)` matches the goal by the definition of `Ports.run`. Without `rw`, Lean
+    -- tries to reduce the two edges and times out.
+    rw [hstep]
     exact hok (j + 1) (by omega)
 
 end Hw
