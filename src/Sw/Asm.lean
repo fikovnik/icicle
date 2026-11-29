@@ -50,9 +50,12 @@ def Program.rom (p : Program) (a : BitVec 11) : Word := (p.code.map encode).getD
 `decide` fails and stops the build here. -/
 example : romSize = 2 ^ 11 := by decide
 
-/-- The computer decodes the program instructions, and decodes `nop` at every address after them.
-Inside the program, each address holds `encode` of its instruction, and `decode_encode` recovers
-it. Word 0 decodes to `nop`. -/
+/-- The computer decodes the instructions of the program, and `nop` at each address after them.
+`At.program` in `Sw/CompilerCorrect.lean` uses it: the compiler proof reads its code from the ROM
+through this theorem.
+
+Inside the program, the word at an address is `encode` of its instruction, and `decode_encode`
+recovers the instruction. The word 0 decodes to `nop`. -/
 theorem Program.decode_rom (p : Program) (a : BitVec 11) :
     decode (p.rom a) = p.code.getD a.toNat .nop := by
   rw [Program.rom, List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map]
