@@ -86,14 +86,17 @@ control signals of the word `k ++ 0#12`. Thus they depend only on `k`.
 The proof:
 
 1. `hm`: the two words have the same bit 15. `BitVec.msb_append` gives bit 15 of `k ++ 0#12` as
-   bit 3 of `k`, and `msb_kind` gives this bit as bit 15 of `w`.
+   bit 3 of `k`, and `msb_kind` gives this bit as bit 15 of `w`. `BitVec.msb_append` gives an
+   `if` that tests if the width of `k` is 0. The width is 4, and `rfl` reduces the `if`.
 2. `rw` unfolds `decode` on the two sides. With `hm` and `BitVec.extractLsb'_append_eq_left`, the
    two sides have the same tests. Only their fields differ.
 3. The first `split` gives one case for each branch of the `if`, and the second `split` gives one
    case for each arm of the `match`. In each case, the two sides are the same instruction with
    different fields. `Sel.ofInstr` ignores the fields, thus `rfl` closes the case. The arm of the
-   kind 0 is impossible because of `h`, and `simp_all` closes it. -/
-theorem sel_kind (w : Word) (h : w.extractLsb' 12 4 ≠ 0) :
+   kind 0 is impossible because of `hk`, and `simp_all` closes it. `first | rfl | simp_all` tries
+   `rfl` first. `simp_all` simplifies the goal and the hypotheses with each other. Here it finds
+   the contradiction between `hk` and the kind 0 of the case. -/
+theorem sel_kind (w : Word) (hk : w.extractLsb' 12 4 ≠ 0) :
     Sel.ofInstr (decode w) = .ofInstr (decode (w.extractLsb' 12 4 ++ 0#12)) := by
   have hm : (w.extractLsb' 12 4 ++ 0#12).msb = w.msb := by
     rw [BitVec.msb_append, msb_kind]; rfl
@@ -125,7 +128,9 @@ def decoder {m : Nat} (f : Sel → BitVec m) (ir : Bus V 16) : Circuit V (Bus V 
   `Instr.ofOp` of bits 3 to 0. `eval_select` gives the row of these bits in the table `op`.
   `simp` normalizes the two sides.
 * `k ≠ 0`: the row `k` is the column `f` of the word `k ++ 0#12`, and `sel_kind` gives the same
-  control signals for `ir`. -/
+  control signals for `ir`.
+
+`split` names the two cases `isTrue` and `isFalse`, and `h` is the condition of the case. -/
 theorem eval_decoder {m : Nat} (f : Sel → BitVec m) (ir : Bus Bool 16) :
     (decoder f ir).eval.toBitVec = f (.ofInstr (decode ir.toBitVec)) := by
   simp only [decoder, Circuit.eval_bind, eval_select, Bus.toBitVec_drop]
@@ -229,12 +234,15 @@ Two facts help `simp` in the cases:
 * `hs` gives the value of the input `spDown`: `sp - 1`, the same value as in `cycle`.
 
 Two steps prepare the cases. `dsimp` unfolds `OutB.toOut` and `RegsB.toRegs`. Thus `r.toRegs.t`
-becomes `t.toBitVec`, also in the `Decidable` instance of the `if` of `jz`. If `simp` unfolds them
-instead, the case of `jz` fails. `simp only` unfolds `cpu` and `cycle`, and `Circuit.eval_bind`
-distributes `eval` over the `do` block. -/
+becomes `t.toBitVec`, also in the `Decidable` instance of the `if` of `jz`. This `dsimp` must run
+before the `simp` of each case. If the `simp` of each case unfolds them, the two sides of the case
+`jz` differ only in the `Decidable` instance of the `if`, and `simp` does not close the goal.
+`simp only` unfolds `cpu` and `cycle`, and `Circuit.eval_bind` distributes `eval` over the `do`
+block. -/
 theorem eval_cpu (r : RegsB Bool) (spDown : Bus Bool 8) (ir c m : Bus Bool 16)
     (hs : spDown.toBitVec = r.sp.toBitVec - 1) :
     (cpu r spDown ir c m).eval.toOut = cycle r.toRegs ir.toBitVec c.toBitVec m.toBitVec := by
+  -- `obtain` destructures `r` and names each field. `x` is the phase, the same name as in `cpu`.
   obtain ⟨pc, t, n, sp, x⟩ := r
   dsimp only [OutB.toOut, RegsB.toRegs]
   cases x
@@ -248,15 +256,19 @@ theorem eval_cpu (r : RegsB Bool) (spDown : Bus Bool 8) (ir c m : Bus Bool 16)
     -- Bit 15 is 1: `push`. 1 case.
     · simp [hd, eval_decoder, Sel.ofInstr]
     -- Bit 15 is 0. The next split is on the kind, bits 15 to 12.
-    · unfold Instr.ofOp at hd
+    · -- `split at hd` splits only an `if` or a `match` that occurs in `hd`. The `match` on the
+      -- operation is inside the definition of `Instr.ofOp`, thus `unfold` exposes it in `hd`.
+      unfold Instr.ofOp at hd
       split at hd
       -- The kind 0. The next split is on the operation, bits 3 to 0: 16 cases. In the first 15
       -- cases, `hop` gives the value of these bits. The last case is the reserved operation 15:
-      -- `hd` gives `nop`, and `simp` does not need the bits.
+      -- `hd` gives `nop`, and `simp` does not need the bits. `split` leaves the hypothesis about
+      -- bits 3 to 0 inaccessible. `rename_i hop` names it `hop`, thus `simp` can use it.
       · have h3 : ir.toBitVec.setWidth 3 = (ir.toBitVec.setWidth 4).setWidth 3 := by simp
         split at hd <;> rename_i hop <;> simp [hd, h3, hop, hs, eval_decoder, Sel.ofInstr,
           AluOp.ofCode, AluOp.unary]
       -- The kinds 1 to 4 (`jmp`, `jz`, `call`, `swa`), and the reserved kinds 5 to 7: 5 cases.
+      -- `all_goals` applies the `simp` to each of the 5 cases.
       all_goals simp [hd, hs, eval_decoder, Sel.ofInstr]
 
 end Hw

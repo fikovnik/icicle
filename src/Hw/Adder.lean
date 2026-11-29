@@ -75,7 +75,8 @@ theorem carry_concat (i : Nat) (x y : BitVec n) (a b c : Bool) :
 
 The proof compares bit `i`. `ext (_ | i)` gives one goal for bit 0 and one goal for bit `i + 1`.
 Then `simp` rewrites each bit with `BitVec.getElem_add_add_bool`, the core lemma for bit `i` of a
-sum, and with `carry_concat` for the carries. -/
+sum, and with `carry_concat` for the carries.
+At bit 0, `simp` also unfolds `BitVec.adcb`, the core full adder. -/
 theorem add_concat (x y : BitVec n) (a b c : Bool) :
     x.concat a + y.concat b + (BitVec.ofBool c).setWidth (n + 1) =
       (x + y + (BitVec.ofBool (BitVec.adcb a b c).1).setWidth n).concat (BitVec.adcb a b c).2 := by
