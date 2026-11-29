@@ -57,11 +57,12 @@ such as `e.depth` for an expression `e`. -/
 
 namespace CoreLang
 
-/-- The maximum number of words that the code of `e` adds to the stack. -/
+/-- Maximum stack growth (in words) of the compiled code for `e`. For a unary operation,
+`max b.depth 1` records that the operation needs at least 1 word on top of the stack. -/
 def Expr.depth : Expr → Nat
   | .lit _ | .var _ => 1
   | .load i => max i.depth 2
-  | .op o a b => if o.unary then b.depth else max a.depth (b.depth + 1)
+  | .op o a b => if o.unary then max b.depth 1 else max a.depth (b.depth + 1)
   | .shl e => max e.depth 2
 
 /-- The maximum number of words that the code of `s` adds to the stack. -/
