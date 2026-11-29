@@ -58,9 +58,12 @@ Inside the program, the word at an address is `encode` of its instruction, and `
 recovers the instruction. The word 0 decodes to `nop`. -/
 theorem Program.decode_rom (p : Program) (a : BitVec 11) :
     decode (p.rom a) = p.code.getD a.toNat .nop := by
+  -- Rewrite both `getD` calls to `p.code[a.toNat]?` so `cases` splits on whether `a` is inside the code.
   rw [Program.rom, List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map]
   cases p.code[a.toNat]? with
+  -- The address `a` is past the end of the code: the word `0` decodes to `.nop`.
   | none => decide
+  -- The address `a` holds the instruction `i`: `decode (encode i)` gives `i` back.
   | some i => exact decode_encode i
 
 /-- The instructions that push the constant `k`. `push` has a 15-bit field. Thus a constant of

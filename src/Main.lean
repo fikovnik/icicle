@@ -32,7 +32,9 @@ theorem compile_computer (P : Program) (p : Asm.Program) (hc : compile P = .ok p
         (M (t k)).pc = .ofNat 12 (loopAddr P) ∧
           (∀ a : Addr, (M (t k)).ram (a.setWidth 16) = s.mem a) ∧ log rom M (t k) = s.out := by
   intro rom M
+  -- `compile_correct` runs `P` on the ISA with the input words of the second clock edges.
   have h := compile_correct P p hc (fun i => x (2 * i + 1))
+  -- Relate the computer run `M` to the ISA run `Ports.run` from the ISA start state.
   have e : M = Ports.run rom (fun i => x (2 * i + 1)) ⟨0, [], fun _ => 0⟩ := by
     -- `obtain` destructures `h` and names its parts, and `-` discards a part. Only the stack
     -- premise `hok` of `compile_correct` is necessary.
@@ -42,7 +44,10 @@ theorem compile_computer (P : Program) (p : Asm.Program) (hc : compile P = .ok p
     -- `run_computer` is about `c.abs`, the ISA state of `c`. `← hs` rewrites the start state of
     -- `compile_correct` to `c.abs`, and `hs` rewrites it back in the stack premise `hok`.
     rw [← hs]
+    -- `Hw.run_computer` equates the hardware run after `2 * j` edges with `Ports.run` after `j`
+    -- instructions. It needs the stack safety condition `hok`.
     exact Hw.run_computer p.rom x c j hp fun i _ => by rw [hs]; exact hok i
+  -- Replace `M` with `Ports.run` so `h` closes the goal.
   rw [e]
   exact h
 
@@ -86,11 +91,14 @@ theorem snake_computer (p : Asm.Program) (hc : compile Snake.Correct.prog = .ok 
   intro M
   -- The claim of the game has no stack premise, thus `-` discards it.
   obtain ⟨t, ht, -, h⟩ := compile_start _ p hc x
+  -- `follows` gives the food cells and the game invariant for the source run with these inputs.
   obtain ⟨foods, hf⟩ := Snake.Correct.follows fun i => x (2 * t i + 1)
   -- `refine` is `exact` with holes `?_`. Each hole becomes a goal: here the claim for frame `k`.
   refine ⟨t, ht, foods, fun k => ?_⟩
+  -- `(h k).2.1`: the hardware RAM below `0x400` at `t k` equals the source memory at frame `k`.
   have e : (fun a : Addr => (M (t k)).ram (a.setWidth 16)) =
       (Snake.Correct.prog.state (fun i => x (2 * t i + 1)) k).mem := funext (h k).2.1
+  -- Rewrite the hardware RAM to the source memory so `hf k` closes the goal.
   rw [e]; exact hf k
 
 end Compiler
