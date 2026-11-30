@@ -19,7 +19,7 @@ fetch cycle in a state `c` whose abstraction `c.abs` is the ISA start state. Her
 input word of clock edge `e`. `M j` is the ISA state of the computer after `2 * j` clock edges.
 Then `compile_correct` holds for `M` and for the second-edge input words `x (2 * i + 1)`.
 
-Next in the proof chain, `compile_start` applies this theorem to the hardware start state.
+Next in the proof chain, `end_to_end` applies this theorem to the hardware start state.
 
 The proof gets the stack premise before each ISA instruction from `compile_correct`. Then
 `Hw.run_computer` equates `M j` with the ISA state after `j` instructions for every `j`. -/
@@ -55,7 +55,7 @@ hardware, in which each register and word is 0. Its only premise is that `P` com
 The proof is one line because `Hw.Computer.start` satisfies both start premises of
 `compile_computer`. Its phase is `false`, thus the first cycle is a fetch cycle (`rfl`).
 `Hw.Computer.start_abs` gives the ISA start state. -/
-theorem compile_start (P : Program) (p : Asm.Program) (hc : compile P = .ok p) (x : Nat → Word) :
+theorem end_to_end (P : Program) (p : Asm.Program) (hc : compile P = .ok p) (x : Nat → Word) :
     let rom : PAddr → Word := fun pc => p.rom (pc.setWidth 11)
     let M : Nat → State := fun j =>
       (Hw.Computer.run Hw.Computer.fn p.rom x Hw.Computer.start (2 * j)).abs
@@ -76,7 +76,7 @@ At time `t k`, the food is on a free cell, and the RAM grid shows the spec game 
 
 This is the final end-to-end theorem of the project.
 
-The proof composes `compile_start` and `Snake.Correct.follows`. `compile_start` gives the frame
+The proof composes `end_to_end` and `Snake.Correct.follows`. `end_to_end` gives the frame
 times `t` and states that the RAM below `0x400` at time `t k` equals the source memory at frame
 `k`. `follows` gives the food cells and shows that the source memory displays the game. -/
 theorem snake_computer (p : Asm.Program) (hc : compile Snake.Correct.prog = .ok p) (x : Nat → Word) :
@@ -87,9 +87,9 @@ theorem snake_computer (p : Asm.Program) (hc : compile Snake.Correct.prog = .ok 
       g.FoodOk Snake.board ∧
         Snake.Spec.Shows Snake.board Snake.Correct.grid (fun a => (M (t k)).ram (a.setWidth 16)) g := by
   -- `obtain` destructures an existential or a conjunction into named parts, and `-` discards a
-  -- part. `compile_start` gives the frame times `t` and the state agreement `h` at each frame `k`.
+  -- part. `end_to_end` gives the frame times `t` and the state agreement `h` at each frame `k`.
   -- The game statement has no stack bound, thus `-` discards the stack premise.
-  obtain ⟨t, ht, -, h⟩ := compile_start _ p hc x
+  obtain ⟨t, ht, -, h⟩ := end_to_end _ p hc x
   -- `follows` takes the second-edge input words `fun i => x (2 * t i + 1)` sampled at the frame
   -- times `t`. It returns the food cells `foods` and the game invariant `hf` for the source run.
   obtain ⟨foods, hf⟩ := Snake.Correct.follows fun i => x (2 * t i + 1)
