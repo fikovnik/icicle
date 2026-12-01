@@ -2,6 +2,7 @@ import Hw.Computer
 import Sw.Asm
 import Demo
 import Snake
+import Pong
 import Bench
 import Verilog.Printer
 import Verilog.Modules
@@ -24,13 +25,26 @@ bytes in `Demo.want`. The `#guard` in `test/DemoTest.lean` compares `Demo.want` 
 
 For Snake, it writes the ROM words and listing for `Snake.board`, the ROM words for `Snake.sim`,
 and a second board test bench. The machine run `Snake.bench` supplies its expected bytes and button
-presses. `make emit` runs this program in the root folder.
+presses.
+
+It also writes game outputs to `build/games/`. For each `<name>` in `games`, it writes `<name>.hex`
+(board ROM words) and `<name>.lst` (listing). For each game in the language, it writes `<name>.src`
+(source text). It also writes `library.src`, the source text of the 320 x 240 screen library.
+`make game` patches a `.hex` file into the built computer. `make emit` runs this program in the
+root folder.
 -/
 
 open Hw Asm
 
 /-- Pin number for board port `n` from `Board.pins`. -/
 def pin (n : String) : Nat := ((Board.pins.lookup n).map (·.1)).getD 0
+
+/-- Board games: each entry gives the name, the ROM program, and the optional source text. The
+demo is an assembly program, so it has no source text. -/
+def games : List (String × Except String Asm.Program × Option String) :=
+  [("demo", Demo.program Demo.board, none),
+   ("snake", Snake.rom Snake.board, some (Snake.game Snake.board)),
+   ("pong", Pong.rom Pong.board, some (Pong.game Pong.board))]
 
 /-- Entry point that writes the output files. The demo pin file takes the pins for BUT1, BUT2,
 LED1, and LED2 from `Board.pins`. The machine test bench runs two clock edges per instruction of
@@ -40,7 +54,6 @@ def main : IO Unit := do
   let p ← IO.ofExcept testProgram
   let b ← IO.ofExcept (Demo.program Demo.board)
   let s ← IO.ofExcept (Demo.program Demo.sim)
-  let snake ← IO.ofExcept (Snake.rom Snake.board)
   let snakeSim ← IO.ofExcept (Snake.rom Snake.sim)
   let (want, presses) ← IO.ofExcept Snake.bench
   let ps := Demo.presses.map fun (pin, _, n) => (pin, n)
@@ -62,7 +75,14 @@ def main : IO Unit := do
   IO.FS.writeFile "build/board.lst" b.listing
   IO.FS.writeFile "build/board_sim.hex" (romHex s.rom)
   IO.FS.writeFile "build/board_tb.v" (Board.bench "build/board_sim.hex" Demo.want ps)
-  IO.FS.writeFile "build/snake.hex" (romHex snake.rom)
-  IO.FS.writeFile "build/snake.lst" snake.listing
   IO.FS.writeFile "build/snake_sim.hex" (romHex snakeSim.rom)
   IO.FS.writeFile "build/snake_tb.v" (Board.bench "build/snake_sim.hex" want presses)
+  IO.FS.createDirAll "build/games"
+  for (name, prog, src) in games do
+    let r ← IO.ofExcept prog
+    IO.FS.writeFile s!"build/games/{name}.hex" (romHex r.rom)
+    IO.FS.writeFile s!"build/games/{name}.lst" r.listing
+    if let some t := src then IO.FS.writeFile s!"build/games/{name}.src" t
+  -- Snake and Pong use the same screen.
+  IO.FS.writeFile "build/games/library.src"
+    (Lang.library Snake.board.width Snake.board.height Snake.board.turns)

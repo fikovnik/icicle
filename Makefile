@@ -1,5 +1,5 @@
 # These tools come from `PATH`: `lake`, `iverilog`, `vvp`, `yosys`, `yosys-config`,
-# `nextpnr-ice40`, and `icepack`.
+# `nextpnr-ice40`, `icepack`, and `icebram`.
 # `make flash` writes `build/demo.bin` with programmer `ICEPROG` over serial port `PORT`.
 
 ICEPROG ?= external/iCE40HX1K-EVB/programmer/iceprogduino/iceprogduino
@@ -8,7 +8,7 @@ PORT ?= $(wildcard /dev/cu.usbmodem*)
 # iCE40 simulation models from `yosys`. The board test bench needs `SB_GB`.
 CELLS = $(shell yosys-config --datdir)/ice40/cells_sim.v
 
-.PHONY: build test emit sim bitstream flash board flash-board snake flash-snake clean
+.PHONY: build test emit sim bitstream flash board flash-board computer game flash-game clean
 
 build:
 	lake build
@@ -68,26 +68,38 @@ flash-board:
 	$(ICEPROG) -I $(PORT) build/board.bin
 	$(ICEPROG) -I $(PORT) -c build/board.bin
 
-# Build the board with the computer and Snake. Module `board` reads ROM words from the file
-# that its `ROM` parameter names, and `chparam` sets `ROM` to `build/snake.hex`. It uses the
-# board pin file.
-snake: emit
-	yosys -q -l build/snake.yosys.log \
-		-p 'chparam -set ROM "build/snake.hex" board; synth_ice40 -top board -json build/snake.json' \
+# Build the computer for all games. The ROM holds random words from `build/games/random.hex`,
+# and `chparam` sets the `ROM` parameter of module `board` to this file. Run this target
+# once, and run it again after each hardware change. Only this target writes `random.hex`,
+# because `make game` needs the same words to find the ROM in `build/games/board.asc`. The
+# last lines print the logic cell count and the maximum frequency of `clk` after routing.
+computer: emit
+	icebram -g 16 2048 > build/games/random.hex
+	yosys -q -l build/games/board.yosys.log \
+		-p 'chparam -set ROM "build/games/random.hex" board; synth_ice40 -top board -json build/games/board.json' \
 		build/computer.v build/machine.v build/board.v
-	nextpnr-ice40 -q --hx1k --package vq100 --pcf build/board.pcf --json build/snake.json \
-		--asc build/snake.asc --log build/snake.nextpnr.log
-	icepack build/snake.asc build/snake.bin
-	@grep -m1 'ICESTORM_LC:' build/snake.nextpnr.log
-	@grep "Max frequency for clock *'clk'" build/snake.nextpnr.log | tail -1
+	nextpnr-ice40 -q --hx1k --package vq100 --pcf build/board.pcf --json build/games/board.json \
+		--asc build/games/board.asc --log build/games/board.nextpnr.log
+	@grep -m1 'ICESTORM_LC:' build/games/board.nextpnr.log
+	@grep "Max frequency for clock *'clk'" build/games/board.nextpnr.log | tail -1
 
-# `make flash-snake` writes `build/snake.bin` with `ICEPROG` over serial port `PORT`.
-flash-snake:
+# `make game GAME=<name>` patches the ROM words from `build/games/<name>.hex` into the built
+# computer to produce `build/games/<name>.bin`. It skips `yosys` and `nextpnr`, so it runs fast.
+game: emit
+	@test -n "$(GAME)" || { echo "Give the game: make game GAME=<name>"; exit 1; }
+	@test -f build/games/board.asc || { echo "build/games/board.asc is missing: run make computer"; exit 1; }
+	@test -f build/games/$(GAME).hex || { echo "build/games/$(GAME).hex is missing: the games are in build/games/*.hex"; exit 1; }
+	icebram build/games/random.hex build/games/$(GAME).hex < build/games/board.asc \
+		> build/games/$(GAME).asc
+	icepack build/games/$(GAME).asc build/games/$(GAME).bin
+
+# `make flash-game GAME=<name>` writes `build/games/<name>.bin` with `ICEPROG` over serial port `PORT`.
+flash-game:
 	@test $(words $(PORT)) = 1 || { echo "Found $(words $(PORT)) ports /dev/cu.usbmodem*, not 1." \
-		"Connect the programmer, or give its port: make flash-snake PORT=/dev/cu.usbmodemXXXX"; exit 1; }
-	@test -f build/snake.bin || { echo "build/snake.bin is missing: run make snake"; exit 1; }
-	$(ICEPROG) -I $(PORT) build/snake.bin
-	$(ICEPROG) -I $(PORT) -c build/snake.bin
+		"Connect the programmer, or give its port: make flash-game GAME=<name> PORT=/dev/cu.usbmodemXXXX"; exit 1; }
+	@test -f build/games/$(GAME).bin || { echo "build/games/$(GAME).bin is missing: run make game GAME=<name>"; exit 1; }
+	$(ICEPROG) -I $(PORT) build/games/$(GAME).bin
+	$(ICEPROG) -I $(PORT) -c build/games/$(GAME).bin
 
 clean:
 	rm -rf build
