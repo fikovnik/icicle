@@ -5,58 +5,57 @@ import Main
 
 /-! # Snake follows its rules
 
-This file proves that the game in `app/Snake.lean` follows the rules in `app/SnakeSpec.lean` on
-`board`. The statement observes RAM: at the start of each frame, the grid shows the spec game
-state. The screen is not part of the statement.
+This file proves that the Snake program in `app/Snake.lean` follows the rules of
+`app/SnakeSpec.lean` on `board`. The theorem observes RAM: at the start of each frame, the grid
+matches the specification game. The screen output is not part of the theorem.
 
-The proof targets a literal core-language term. The Lean kernel cannot evaluate `Lang.parse`
-because it is `partial`. Instead, an elaborator runs `Snake.core board` and emits the result as a
-literal term, and a `#guard` compares that term against the program. This step trusts the front
-end: the parser and `Lang.lower` have no proof.
+The proof operates on a literal core-language term. The Lean kernel cannot evaluate `Lang.parse`
+because it is `partial`. Instead, an elaborator runs `Snake.core board` and returns the result as
+a term, and a `#guard` compares it against the program. This step trusts the front end: neither
+the parser nor `Lang.lower` has a proof.
 
-The sections of this file:
+General core-language lemmas (`env_get`, `frame_procs`, `rep_inv`, `upd_apply`, `exec_rep_lit`,
+and `exec_cond_set`) live in `Sw/CoreLangLemmas.lean`.
+
+The sections of this file cover:
 
 * The statement: `Spec.content`, `Spec.Shows`, `Spec.Follows`, and `Claim`.
-* Core lemmas: the meaning of a call (`env_get`), procedure framing (`frame_procs`), and the loop
-  invariant rule for `rep` (`rep_inv`).
-* The core term `prog` and the names of its memory words and procedures.
-* Cells: the code for `next` against `Spec.next`, proved by `decide` over the 300 field cells.
-* The invariant `Inv` linking RAM to a game in play, plus the three grid steps: tail, head, and
-  food.
-* The per-frame invariant `Holds` and the tactic `run_code`, which symbolically executes procedure
-  bodies with `simp`.
+* The core term `prog`, plus the addresses of its variables and indices of its procedures.
+* Calls and frames: call semantics in `prog` (`call_eq`), helper framing (`helper_mem`), and the
+  result of `next` (`next_res`).
+* Cells: matching `next` against `Spec.next` via `decide` over all 300 field cells.
+* The invariant `Inv` between RAM and a game in play, plus the three grid updates: tail step,
+  head step, and food step.
+* The per-frame invariant `Holds` and the `run_code` tactic, which executes procedure bodies
+  symbolically with `simp`.
 * Procedures: `free_cell_ok`, `place_food_ok`, `start_ok`, `move_ok`, `setup_ok`, and `loop_ok`.
-  Long loops use a loop invariant (`ScanInv`, `FillInv`, `DrawInv`) with `rep_inv`.
-* The claim: `follows`, and `snake_computer`, which lifts `follows` to the NAND computer circuit
-  with `Compiler.end_to_end`.
+  Long loops use loop invariants (`ScanInv`, `FillInv`, `DrawInv`) with `rep_inv`.
+* The final claim: `follows` and `snake_computer`, which lifts `follows` to the NAND computer
+  circuit via `Compiler.end_to_end`.
 
-The proofs use these tactics and term forms, which `0-lean.md` does not cover:
+The proofs also use these tactics and term forms beyond `0-lean.md`:
 
-* `obtain ⟨a, b⟩ := h` destructures hypothesis `h` and names its components. `-` discards a
-  component.
-* `rcases h with h₁ | h₂` creates one goal per disjunct of `h`. `rintro` combines `intro` with
-  `rcases` patterns. The pattern `rfl` replaces a variable with its value.
-* `refine e` acts like `exact e` with holes `?_`. Each hole becomes a goal.
-* `simpa [..] using h` simplifies the goal and `h` with the same simp set, then closes the goal
-  with `h`.
+* `obtain ⟨a, b⟩ := h` destructures `h` and names its components. `-` discards a component.
+* `rcases h with h₁ | h₂` splits one goal per disjunct of `h`. `rintro` combines `intro` with
+  `rcases` patterns. The pattern `rfl` substitutes an equality immediately.
+* `refine e` acts like `exact e` with holes `?_`. Each hole becomes a subgoal.
+* `simpa [..] using h` simplifies both the goal and `h` with the same simp set, then closes the
+  goal with `h`.
 * `simp_all` simplifies every hypothesis and the goal using all other hypotheses.
-* `by_cases h : P` splits into two goals: one with `h : P` and one with `h : ¬P`.
-* `split` creates one goal per branch of an `if` or `match` in the goal.
-* `try t` runs `t` and does nothing if `t` fails. `all_goals t` runs `t` on every open goal.
-* `generalize h : e = x` replaces term `e` with a fresh variable `x` and keeps the equation `h`.
-* `subst h` replaces a variable with its value from equation `h` everywhere.
+* `by_cases h : P` creates two goals: one with `h : P` and one with `h : ¬P`.
+* `split` creates one goal for each branch of an `if` or `match` in the goal.
+* `try t` runs `t` and does nothing if `t` fails. `all_goals t` runs `t` on every goal.
+* `generalize h : e = x` replaces term `e` with a fresh variable `x` and keeps the equality `h`.
+* `subst h` substitutes a variable with its value from equality `h` everywhere in the context.
 * `replace h : P := e` replaces hypothesis `h` with the new hypothesis `e : P`.
-* `revert h` moves hypothesis `h` back into the goal as a premise. `unfold f` replaces `f` with
-  its definition.
-* `h ▸ e` rewrites the type of `e` using equation `h`. `h₁.trans h₂` chains `a = b` and `b = c`
+* `revert h` moves hypothesis `h` back into the goal as a premise. `unfold f` expands `f` to its
+  definition.
+* `h ▸ e` rewrites the type of `e` along equality `h`. `h₁.trans h₂` chains `a = b` and `b = c`
   into `a = c`. `congrFun h x` turns `h : f = g` into `f x = g x`.
-* `funext` proves that two functions are equal when they agree on every argument.
 * `Classical.byContradiction` proves `P` by deriving `False` from `¬P`.
-* `induction k using Nat.strongRecOn` performs strong induction: the step can use the claim for
-  every smaller number.
-* A theorem that matches on a list (`Marks.congr`) proves its claim by recursion on that list.
-  Lean requires each recursive call to act on a shorter list.
-* `where`, or `{ f := … }`, builds a structure value field by field.
+* A theorem matching on a list (`Marks.congr`) proves a property by structural recursion. Lean
+  requires every recursive call to operate on a shorter list.
+* `where`, or `{ f := … }`, constructs a structure value field by field.
 -/
 
 /-! ## The statement -/
@@ -81,24 +80,6 @@ def Follows (P : CoreLang.Program) (grid : Nat) : Prop :=
     (run c keys foods k).FoodOk c ∧ Shows c grid (P.state keys k).mem (run c keys foods k)
 
 end Snake.Spec
-
-/-! ## Small unrolled loops
-
-The general core-language lemmas (`env_get`, `rep_inv`, and `frame_procs`) are in
-`Sw/CoreLangLemmas.lean`. This section adds an unrolling rule for `rep` loops with a small literal
-count. -/
-
-namespace CoreLang
-
-/-- A `rep` with a small literal count, for `simp`: `Nat.repeat` then unfolds each iteration. The
-bound 9 selects the loops that `run_code` unrolls: the 9 steps of `step_random` in a draw of
-`free_cell`. With the bound 8, `free_cell_ok` fails. With the bound 64, `run_code` unrolls the 64
-draws, and `free_cell_ok` fails. -/
-theorem exec_rep_lit (env : List (St → St)) (k : BitVec 15) (b : Stmt) (st : St)
-    (hk : k.toNat ≤ 9) : (Stmt.rep (.lit k) b).exec env st = Nat.repeat (b.exec env) k.toNat st := by
-  simp [Stmt.exec, Expr.eval, Nat.mod_eq_of_lt (show k.toNat < 65536 by omega)]
-
-end CoreLang
 
 namespace Snake.Correct
 open CoreLang Spec
@@ -211,10 +192,6 @@ theorem helper_mem (k : Nat) (hk : k < Fn.placeFood) (s : St) (a : Addr) (ha : h
   have : ∀ k < 13, Frame helperA (env.getD k id) := frame_procs prog helperA 13 (by decide) (by decide)
   -- Rewrite `getD` to `getElem?.getD`, and instantiate `this` at `k`, `s`, and `a`.
   simpa [List.getD_eq_getElem?_getD] using this k hk s a ha
-
-/-- Lookup lemma for `upd`. -/
-theorem upd_apply (m : Addr → Word) (a b : Addr) (v : Word) :
-    upd m a v b = if b = a then v else m b := rfl
 
 /-- Result of `next(c, d)`: the cell index adjacent to `c` in direction `d`, modulo 512. -/
 def stepW (c d : Word) : Word :=
@@ -670,17 +647,25 @@ theorem key_bit (k : Word) (i n : Nat) (h : BitVec.ofNat 16 n = .twoPow 16 i ∧
     (k &&& BitVec.ofNat 16 n = 0#16) = (k.getLsbD i = false) := by
   rw [h.1, BitVec.and_twoPow]; cases k.getLsbD i <;> simp [h.2]
 
-/-- `run_code` executes a procedure body symbolically with `simp`. The lemmas unfold the body,
-evaluate expressions, read memory through writes, and apply framing for procedures before
-`place_food`. `run_code` uses every context hypothesis as a rewrite rule (`*`) to supply state
-words.
+/-- Unroll `rep` loops with small literal counts in `run_code` so `Nat.repeat` expands each
+iteration. The bound 9 selects the 9-step `step_random` loop inside each `free_cell` draw. At 8,
+`free_cell_ok` fails. At 64, `run_code` unrolls all 64 draws and `free_cell_ok` also fails. The
+proof delegates to `CoreLang.exec_rep_lit`. -/
+theorem exec_rep_small (env : List (St → St)) (k : BitVec 15) (b : Stmt) (st : St)
+    (_ : k.toNat ≤ 9) : (Stmt.rep (.lit k) b).exec env st = Nat.repeat (b.exec env) k.toNat st :=
+  exec_rep_lit env k b st
 
-The simp set includes every equation lemma for `Stmt.exec` except `eq_7`, the equation for
-`rep`, so `simp` does not unroll loops. `exec_rep_lit` unrolls loops of at most 9 iterations:
-the 9 steps of `step_random` in a `free_cell` draw. Loops of 64 or 512 iterations stay as a
-single term that the proof names with `generalize`. -/
+/-- `run_code` executes a procedure body symbolically with `simp`. The rewrite set unfolds the body,
+evaluates expressions, reads memory through writes, and applies framing for procedures before
+`place_food`. `run_code` also rewrites with every context hypothesis (`*`), which supplies the
+state words.
+
+The simp set includes every `Stmt.exec` equation lemma except `eq_7` (the `rep` rule), so `simp`
+never unrolls loops. `exec_rep_small` unrolls loops of at most 9 iterations for the 9
+`step_random` steps in each `free_cell` draw. Loops of 64 or 512 iterations stay intact as single
+terms, which proofs name with `generalize`. -/
 macro "run_code" : tactic => `(tactic| simp [body, prog, Stmt.exec.eq_1, Stmt.exec.eq_2,
-  Stmt.exec.eq_3, Stmt.exec.eq_4, Stmt.exec.eq_5, Stmt.exec.eq_6, Stmt.exec.eq_8, exec_rep_lit,
+  Stmt.exec.eq_3, Stmt.exec.eq_4, Stmt.exec.eq_5, Stmt.exec.eq_6, Stmt.exec.eq_8, exec_rep_small,
   Nat.repeat, Expr.eval, Isa.AluOp.eval, upd_apply, names, Fn.placeFood, Fn.start, Fn.move, helper_mem, helperA, grid,
   helper_game, loc_game, gridA_game, next_res, game_ne, grid_addr, gridA_idx, land511, loc_inj,
   loc_high, gridA_high, gridA_inj, ofNat_succ, wall_code, BitVec.add_sub_cancel, *])
@@ -1294,19 +1279,6 @@ theorem move_ok (s : St) (g : Play) (hhold : Holds s.mem (.play g)) (M : Addr �
       exact ⟨fun e => hf e.symm, fun e => hfs (hs ▸ (List.dropLast_sublist _).subset e)⟩
 
 /-! ## The procedures `setup` and `loop` -/
-
-/-- A conditional write equals writing a conditional value. In this form, the four button tests
-in `loop` yield one value of `turn`, not four nested `if`s on the state. -/
-theorem exec_cond_set (env : List (St → St)) (c e : Expr) (a : Addr) (s : St) :
-    (Stmt.ite c (.seq (.set a e) .skip) .skip).exec env s =
-      { s with mem := upd s.mem a (if c.eval s.mem ≠ 0 then e.eval s.mem else s.mem a) } := by
-  -- Unfold `Stmt.exec` on `ite` and split on whether `c.eval s.mem ≠ 0` holds.
-  simp only [Stmt.exec]; split
-  -- In the true branch, both sides update `a` to `e.eval s.mem`.
-  · rfl
-  -- Writing the old word changes nothing. `split` makes one goal for each `if` branch in `upd`,
-  -- and `simp_all` closes each goal with its branch condition.
-  · rw [show upd s.mem a (s.mem a) = s.mem from funext fun b => by simp only [upd_apply]; split <;> simp_all]
 
 /-- `loop` follows `Spec.frame`, and a won game stays won. The input word `key` lives at address
 571.
