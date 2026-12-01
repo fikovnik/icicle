@@ -1,6 +1,7 @@
 import Lean
 import Snake
 import Sw.CoreLangLemmas
+import Main
 
 /-! # Snake follows its rules
 
@@ -27,7 +28,8 @@ The sections of the file:
 * The procedures: `free_cell_ok`, `place_food_ok`, `start_ok`, `move_ok`, `setup_ok`, and
   `loop_ok`. A loop with many iterations gets a loop invariant (`ScanInv`, `FillInv`, `DrawInv`)
   and `rep_inv`.
-* The claim: `follows`. `src/Main.lean` lifts it to the computer circuit (`snake_computer`).
+* The claim: `follows`, and `snake_computer`, which lifts `follows` to the NAND computer circuit
+  with `Compiler.end_to_end`.
 
 The proofs use these tactics and term forms. The tutorial chapter `0-lean.md` does not teach them.
 
@@ -1436,5 +1438,52 @@ theorem follows : Claim := by
   | zero => exact setup_ok keys
   -- `loop_ok` gives frame `k + 1` from frame `k`.
   | succ k ih => exact loop_ok _ _ (keys k) ih
+
+/-- The compiled ROM program of Snake on `board`, with its ROM size bound proved in the kernel. -/
+def compiled : Asm.Program := ⟨Compiler.code prog, [], by decide +kernel⟩
+
+/-- `prog` compiles to `compiled`: both the 255-word stack bound and the 2048-word ROM bound hold
+by kernel evaluation (`decide +kernel`). `snake_computer` uses this theorem, thus it needs no
+unverified premise about the compilation. -/
+theorem compile_prog : Compiler.compile prog = .ok compiled := by
+  simp only [Compiler.compile, Asm.Program.ofCode, compiled]
+  have hd : max (prog.setup.depth (Compiler.procs [] 1 prog.procs).2)
+      (prog.loop.depth (Compiler.procs [] 1 prog.procs).2) ≤ 255 := by decide +kernel
+  have hf : (Compiler.code prog).length ≤ Asm.romSize := by decide +kernel
+  simp [hd, hf]
+
+-- The Snake ROM that `emit` writes compiles without error, and its instructions are exactly the
+-- instructions of `compiled`.
+#guard match Snake.rom Snake.board with
+  | .ok p => p.code == compiled.code
+  | .error _ => false
+
+/-- The game on the computer circuit follows the rules of Snake (`app/SnakeSpec.lean`). Here `M j`
+is the ISA state after `2 * j` clock edges from `Hw.Computer.start` with arbitrary initial read
+latches `ir`, `c`, and `m`. Frame `i` reads the input word `x (2 * t i + 1)`. At time `t k`, the
+food is on a free cell, and the RAM grid shows the spec game at frame `k`.
+
+The proof joins `Compiler.end_to_end` (with `compile_prog`) and `follows`. `end_to_end` gives the
+frame times `t` and states that the RAM below `0x400` at time `t k` equals the source memory at
+frame `k`. `follows` gives the food cells and shows that the source memory displays the game. -/
+theorem snake_computer (x : Nat → Word) (ir c m : Word) :
+    let M : Nat → Isa.State := fun j =>
+      (Hw.Computer.run Hw.Computer.fn compiled.rom x { Hw.Computer.start with ir, c, m } (2 * j)).abs
+    ∃ t : Nat → Nat, (∀ k, t k < t (k + 1)) ∧ ∃ foods : Nat → Snake.Spec.Cell, ∀ k,
+      let g := Snake.Spec.run Snake.board (fun i => x (2 * t i + 1)) foods k
+      g.FoodOk Snake.board ∧
+        Snake.Spec.Shows Snake.board grid (fun a => (M (t k)).ram (a.setWidth 16)) g := by
+  -- `end_to_end` with `compile_prog` gives the frame times `t` and the RAM agreement `h` at each
+  -- frame.
+  obtain ⟨-, t, ht, -, h⟩ := Compiler.end_to_end prog compiled compile_prog x ir c m
+  -- `follows` takes the second-edge input words sampled at the frame times `t`.
+  obtain ⟨foods, hf⟩ := follows fun i => x (2 * t i + 1)
+  -- `(h k).1` rewrites the hardware RAM lookup in `Shows` directly to the source memory.
+  exact ⟨t, ht, foods, fun k => by simpa [(h k).1] using hf k⟩
+
+-- The proof uses only the three permitted Lean axioms.
+/-- info: 'Snake.Correct.snake_computer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms snake_computer
 
 end Snake.Correct
