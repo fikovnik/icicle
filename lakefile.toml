@@ -38,7 +38,8 @@ roots = ["Main"]
 [[lean_lib]]
 name = "App"
 srcDir = "app"
-roots = ["Demo", "Snake", "Library", "SnakeSpec", "SnakeCorrect"]
+roots = ["Demo", "Snake", "Library", "SnakeSpec", "SnakeCorrect", "PongSpec", "Pong",
+  "PongCorrect"]
 
 # `Verilog.+` matches each submodule of `Verilog`: the tools that emit Verilog text. These are the
 # printer, the modules, the machine, and the board. `Verilog` has no root file.
