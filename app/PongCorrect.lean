@@ -1,5 +1,6 @@
 import Lean
 import Pong
+import Sw.CoreLangLemmas
 
 /-! # Pong follows its rules
 
@@ -69,118 +70,6 @@ def Follows (P : CoreLang.Program) (a : Nat) : Prop :=
   ∀ keys : Nat → Word, ∀ k, Shows a (P.state keys k).mem (run c keys k)
 
 end Pong.Spec
-
-/-! ## The core lemmas
-
-General lemmas about the core language. Procedure `k` sees only the procedures before it: its
-meaning is the meaning of its body in the environment `env.take k` (`env_get`). A statement
-that writes only the addresses of a set `A` leaves each other address unchanged (`frame_procs`).
-`Stmt.only` is a syntactic check: `decide` evaluates it on the program. -/
-
-namespace CoreLang
-
-/-- `s` has no `store`, and each `set` of `s` writes an address of `A`. -/
-def Stmt.only (A : Addr → Bool) : Stmt → Bool
-  | .set a _ => A a
-  | .store _ _ => false
-  | .seq a b | .ite _ a b => a.only A && b.only A
-  | .rep _ a => a.only A
-  | _ => true
-
-/-- `f` changes no address outside `A`. -/
-def Frame (A : Addr → Bool) (f : St → St) : Prop := ∀ s a, A a = false → (f s).mem a = s.mem a
-
-/-- `Program.env` appends the meaning of each procedure to the meanings `acc`: the
-meanings of `acc` stay (`acc <+: r` says that `acc` is a prefix of `r`), and procedure `i` gets
-the meaning of its body in the environment of the meanings before it.
-
-The proof is an induction on the procedures. The step uses the claim for `acc` with one more
-meaning: the first new meaning is in the prefix `acc ++ [p.exec acc]`. -/
-theorem foldl_env (ps : List Stmt) (acc : List (St → St)) :
-    let r := ps.foldl (fun env p => env ++ [p.exec env]) acc
-    acc <+: r ∧ ∀ i (h : i < ps.length), r[acc.length + i]? = some (ps[i].exec (r.take (acc.length + i))) := by
-  induction ps generalizing acc with
-  -- With no procedures left, `r` is `acc`.
-  | nil => simp
-  | cons p ps ih =>
-    -- The induction hypothesis for `acc ++ [p.exec acc]`: the suffix `u` and the meanings `h2`.
-    obtain ⟨⟨u, hu⟩, h2⟩ := ih (acc ++ [p.exec acc])
-    simp only [List.foldl_cons, List.length_append, List.length_singleton] at hu h2 ⊢
-    refine ⟨⟨[p.exec acc] ++ u, by simp [← hu]⟩, fun i hi => ?_⟩
-    cases i with
-    -- Procedure 0 of `p :: ps` is `p`. Its meaning `p.exec acc` is at the index `acc.length`.
-    | zero => simp [← hu]
-    -- Procedure `i + 1` of `p :: ps` is procedure `i` of `ps`, and `h2` gives it. The index
-    -- `acc.length + (i + 1)` is `(acc.length + 1) + i`.
-    | succ i => simpa [Nat.add_assoc, Nat.add_comm 1 i] using h2 i (by simpa using hi)
-
-/-- The meaning of procedure `k` is the meaning of its body in the environment of the
-procedures before it. This is `foldl_env` with an empty `acc`. -/
-theorem env_get (P : Program) (k : Nat) (h : k < P.procs.length) :
-    P.env.getD k id = P.procs[k].exec (P.env.take k) := by
-  have := (foldl_env P.procs []).2 k h
-  simp only [List.length_nil, Nat.zero_add] at this
-  simp [Program.env, List.getD_eq_getElem?_getD, this]
-
-/-- The loop invariant rule of `rep`: if iteration `j` takes a state with `I j` to a state with
-`I (j + 1)`, then the `k` iterations of `rep` give `I k`. The proof is an induction on `k`. -/
-theorem rep_inv (env : List (St → St)) (n : Expr) (b : Stmt) (I : Nat → St → Prop) (st : St)
-    (h : ∀ j < (n.eval st.mem).toNat, ∀ s, I j s → I (j + 1) (b.exec env s)) (h0 : I 0 st) :
-    I (n.eval st.mem).toNat ((Stmt.rep n b).exec env st) := by
-  simp only [Stmt.exec]
-  -- The induction needs a plain variable `k` in place of the count.
-  generalize (n.eval st.mem).toNat = k at h ⊢
-  induction k with
-  | zero => exact h0
-  | succ k ih => exact h k (by omega) _ (ih fun j hj => h j (by omega))
-
-/-- The frame property of a statement: if it writes only addresses of `A`, and each meaning in
-`env` changes no address outside `A`, then the statement changes no address outside `A`.
-
-The proof is an induction on the statement. `set` writes an address of `A`. `seq` and `ite` use
-the induction hypotheses of their two sub-statements. `rep` uses `rep_inv`. A call uses the
-premise `he`. -/
-theorem frame_exec (A : Addr → Bool) (env : List (St → St)) (s : Stmt) (ho : s.only A)
-    (he : ∀ j, Frame A (env.getD j id)) : Frame A (s.exec env) := by
-  induction s with
-  | skip | out => intro st a _; rfl
-  | set b e =>
-    intro st a ha
-    -- `s.only A` puts `b` in `A`, thus `a` is not `b`.
-    have : a ≠ b := by rintro rfl; simp [Stmt.only, ha] at ho
-    simp [Stmt.exec, upd, this]
-  | store => simp [Stmt.only] at ho
-  | seq a b iha ihb | ite _ a b iha ihb =>
-    simp only [Stmt.only, Bool.and_eq_true] at ho
-    -- `ite` has two branches, and `split` makes a goal for each. `seq` has no `if`, thus `split` is
-    -- in a `try`. In each goal, the two parts keep the word at the address (`iha` and `ihb`).
-    intro st x hx; simp only [Stmt.exec]; (try split) <;> simp only [ihb ho.2 _ x hx, iha ho.1 _ x hx]
-  | rep n a ih =>
-    intro st x hx
-    -- The loop invariant: the word at `x` equals the word of `st`.
-    exact rep_inv env n a (fun _ s => s.mem x = st.mem x) st
-      (fun _ _ s hs => (ih ho s x hx).trans hs) rfl
-  | call f => exact he f
-
-/-- The frame property of the procedures `0` to `n - 1`, if each one passes `only A`. The proof is
-a strong induction on the procedure index: `env_get` gives its body, and `frame_exec` needs the
-frame property of each meaning in its environment. A procedure before it has the frame property
-by induction, and a lookup past the prefix gives `id`. -/
-theorem frame_procs (P : Program) (A : Addr → Bool) (n : Nat) (hn : n ≤ P.procs.length)
-    (h : ∀ k (hk : k < n), (P.procs[k]'(by omega)).only A) :
-    ∀ k < n, Frame A (P.env.getD k id) := by
-  intro k hk
-  induction k using Nat.strongRecOn with
-  | ind k ih =>
-    rw [env_get P k (by omega)]
-    refine frame_exec A _ _ (h k hk) fun j s a ha => ?_
-    by_cases hj : j < k
-    -- A procedure before `k`: the induction hypothesis gives its frame property.
-    · simpa [List.getD_eq_getElem?_getD, hj] using ih j hj (by omega) s a ha
-    -- `env.take k` has no meaning `j`, thus the call is `id`.
-    · simp [List.getD_eq_getElem?_getD, List.getElem?_take, hj]
-
-end CoreLang
 
 namespace Pong.Correct
 open CoreLang Spec
