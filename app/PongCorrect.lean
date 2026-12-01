@@ -20,31 +20,29 @@ the values of the spec game. Each procedure of the game corresponds to one funct
 procedure splits into the cases of its spec function. In each case, the tactic `run_code`
 symbolically executes the code and the spec, and compares the words.
 
+The general lemmas about the core language (`env_get`, `frame_procs`, `upd_apply`, and
+`exec_call_take`) are in `Sw/CoreLangLemmas.lean`.
+
 The parts of the file:
 
 * The statement: `Spec.Shows`, `Spec.Follows`, and `Claim`.
-* The core lemmas: the meaning of a call (`env_get`), and the frame property of a procedure
-  (`frame_procs`).
 * The core term `prog`, and the names of its words and procedures.
 * Calls, frames, and words: the rewrite rules of `run_code`.
 * The invariant `Inv`, the per-frame invariant `Holds`, and the tactic `run_code`.
 * The procedures: `paddle_res`, `move_y_ok`, `move_x_ok`, `loop_ok`, and `setup_ok`.
-* The claim: `follows`.
+* The claim: `follows`, and `pong_computer`, which lifts `follows` to the NAND computer circuit
+  with `Compiler.end_to_end`.
 
 The proofs use these tactics and term forms. The tutorial chapter `0-lean.md` does not teach them.
 
-* `obtain ⟨a, b⟩ := h` destructures the hypothesis `h` and names its components.
-* `refine e` is `exact e` with holes `?_`. Each hole becomes a goal.
+* `obtain ⟨a, b⟩ := h` destructures the hypothesis `h` and names its components. `-` discards a
+  component.
 * `simpa [..] using h` simplifies the goal and `h` with the same rules. Then `h` closes the goal.
 * `simp_all` simplifies each hypothesis and the goal with all the other hypotheses.
 * `by_cases h : P` makes two goals: one with `h : P`, and one with `h : ¬P`.
-* `split` makes one goal for each branch of an `if` or a `match` in the goal. `try t` runs `t`, and
-  it does nothing if `t` fails.
+* `try t` runs `t`, and it does nothing if `t` fails.
 * `generalize h : e = x` replaces the term `e` with a new variable `x`. `h` records the equation.
 * `unfold f` replaces `f` with its definition.
-* `h₁.trans h₂` chains `a = b` and `b = c` into `a = c`.
-* `rintro rfl` introduces an equation and substitutes the variable with its value.
-* `induction k using Nat.strongRecOn` is strong induction: the step can use each smaller number.
 * `simp (disch := t)` discharges the side conditions of conditional rewrite rules with the tactic
   `t`.
 -/
@@ -175,12 +173,6 @@ theorem call_eq (k : Nat) (hk : k < 16) : env.getD k id = (body k).exec (env.tak
   have h : k < prog.procs.length := by simpa [prog] using hk
   simpa [env, body, List.getD_eq_getElem?_getD, h] using env_get prog k h
 
-/-- A call of procedure `j` in the body of procedure `k`, for `j < k`, is the meaning of `j`.
-`loop_ok` needs it for the calls of `move_y` and `move_x`. -/
-theorem exec_call {j k : Nat} (h : j < k) (s : St) :
-    Stmt.exec (env.take k) (.call j) s = env.getD j id s := by
-  simp [Stmt.exec, List.getD_eq_getElem?_getD, h]
-
 /-- The words that the procedures before `paddle` can write: the words of the library below 25,
 and the words of `fill` from 35 to 40. -/
 def fillA (a : Addr) : Bool := a.toNat < 25 || 35 ≤ a.toNat && a.toNat < 41
@@ -212,10 +204,6 @@ theorem move_y_mem (s : St) (a : Addr) (ha : 48 ≤ a.toNat) :
   have : ∀ k < 13, Frame (fun a => a.toNat < 48) (env.getD k id) :=
     frame_procs prog _ 13 (by decide) (by decide)
   exact this Fn.moveY (by decide) s a (by simpa using ha)
-
-/-- A read of `upd`. -/
-theorem upd_apply (m : Addr → Word) (a b : Addr) (v : Word) :
-    upd m a v b = if b = a then v else m b := rfl
 
 /-! ## Words
 
@@ -456,14 +444,14 @@ theorem loop_ok (s : St) (G : Game) (key : Word) (hh : Holds s.mem G) :
       generalize hX : Stmt.exec _ (Stmt.call Fn.moveX) _ = X
       have hiY : Inv Y.mem (moveY board { paddles board g key with tick := board.speed }) := by
         -- `run_code` proves `Inv` before the call: the paddles, `tick`, and `won == 0`.
-        rw [← hY, exec_call (by decide)]; exact move_y_ok _ _ (by run_code)
+        rw [← hY, exec_call_take (by decide)]; exact move_y_ok _ _ (by run_code)
       have hrow : Y.mem 54#10 = .ofNat 16 g.y := by
         -- `run_code` reads `row` before the call: `loop` writes the word `y` to it.
-        rw [← hY, exec_call (by decide), move_y_mem _ _ (by decide)]; run_code
+        rw [← hY, exec_call_take (by decide), move_y_mem _ _ (by decide)]; run_code
       have hhX : Holds X.mem (move board { paddles board g key with tick := board.speed }) := by
         -- Before the call, `loop` writes `row` to the parameter of `move_x`. `hrow` gives the
         -- value, thus the state is the state of the call `move_x(g.y)` in `move_x_ok`.
-        rw [← hX, exec_call (by decide)]; simp only [Stmt.exec, Expr.eval, hrow]
+        rw [← hX, exec_call_take (by decide)]; simp only [Stmt.exec, Expr.eval, hrow]
         -- `run_code` proves the bound on the row from the bounds of `g`.
         exact move_x_ok _ _ _ hiY (by run_code)
       -- After `move_x`, only `wait` runs, and it preserves the ten words.

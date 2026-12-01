@@ -5,13 +5,55 @@ import Sw.CoreLang
 General facts about the core language (`Sw/CoreLang.lean`) shared by game proofs such as
 `app/SnakeCorrect.lean` and `app/PongCorrect.lean`:
 
+* Rewrite lemmas for memory lookups and statements (`upd_apply`, `exec_call_take`,
+  `exec_rep_lit`, `exec_cond_set`).
 * Procedure `k` sees only the procedures before it: its meaning is its statement, executed in the
   environment `env.take k` (`env_get`).
 * Loop invariant rule for `rep` (`rep_inv`).
 * Frame property: a statement or a prefix of procedures that writes only addresses in `A` leaves
-  every address outside `A` unchanged (`Stmt.only`, `Frame`, `frame_exec`, `frame_procs`). -/
+  every address outside `A` unchanged (`Stmt.only`, `Frame`, `frame_exec`, `frame_procs`).
+
+The proofs use these tactics and term forms beyond `0-lean.md`: `obtain`, `refine`, `simpa`,
+`simp_all`, `by_cases`, `split`, `try`, `generalize`, `rintro rfl`, `funext`, `.trans`, and
+`Nat.strongRecOn`. -/
 
 namespace CoreLang
+open Isa (Word)
+
+/-- A read of `upd m a v` at `b` gives `v` if `b = a`, and `m b` otherwise. Game proofs use it as
+a `simp` rule to read through memory writes. It holds by the definition of `upd`. -/
+theorem upd_apply (m : Addr → Word) (a b : Addr) (v : Word) :
+    upd m a v b = if b = a then v else m b := rfl
+
+/-- If `j < k`, a call of procedure `j` in the prefix `env.take k` runs the same procedure as in
+`env`. Game proofs use it when a procedure body calls an earlier procedure (for example `loop_ok`
+in `app/PongCorrect.lean`). The proof unfolds `Stmt.exec` and simplifies the prefix lookup with
+`h`. -/
+theorem exec_call_take {env : List (St → St)} {j k : Nat} (h : j < k) (s : St) :
+    Stmt.exec (env.take k) (.call j) s = env.getD j id s := by
+  simp [Stmt.exec, List.getD_eq_getElem?_getD, h]
+
+/-- A `rep` with a literal count `k` runs its body `k.toNat` times. Game proofs use it (often with a
+small upper bound for `simp`) to unroll short loops with a constant count. Because `k` has 15 bits,
+`k.toNat < 65536`, thus `(Expr.lit k).eval st.mem` equals `k.toNat` with no wraparound. -/
+theorem exec_rep_lit (env : List (St → St)) (k : BitVec 15) (b : Stmt) (st : St) :
+    (Stmt.rep (.lit k) b).exec env st = Nat.repeat (b.exec env) k.toNat st := by
+  simp [Stmt.exec, Expr.eval, Nat.mod_eq_of_lt (show k.toNat < 65536 by omega)]
+
+/-- A conditional write is a write of a conditional value. Game proofs use it (for example `loop_ok`
+in `app/SnakeCorrect.lean`) to merge consecutive conditional assignments to one address into one
+update, with no case split on the whole state. The proof does a case split on the condition: in
+the false branch, the write of the current word leaves `s.mem` unchanged. -/
+theorem exec_cond_set (env : List (St → St)) (c e : Expr) (a : Addr) (s : St) :
+    (Stmt.ite c (.seq (.set a e) .skip) .skip).exec env s =
+      { s with mem := upd s.mem a (if c.eval s.mem ≠ 0 then e.eval s.mem else s.mem a) } := by
+  -- Unfold `Stmt.exec` on `ite` and split on whether `c.eval s.mem ≠ 0` holds.
+  simp only [Stmt.exec]; split
+  -- In the true branch, both sides update `a` to `e.eval s.mem`.
+  · rfl
+  -- A write of the old word changes nothing. `split` makes one goal for each branch of the `if`
+  -- of `upd`, and `simp_all` closes each with the condition of the branch.
+  · rw [show upd s.mem a (s.mem a) = s.mem from funext fun b => by simp only [upd_apply]; split <;> simp_all]
 
 /-- `s` has no `store`, and each `set` of `s` writes an address of `A`. -/
 def Stmt.only (A : Addr → Bool) : Stmt → Bool
