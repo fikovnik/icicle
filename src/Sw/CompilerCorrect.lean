@@ -87,6 +87,14 @@ def log (rom : PAddr → Word) (M : Nat → State) : Nat → Log
   | 0 => []
   | n + 1 => portWrite rom (M n) ++ log rom M n
 
+/-- The value of the output port `p` after the port writes `w` (newest first). The initial value
+is 0. `ram_eq_portVal` and `Main.lean` use this function to relate each hardware output register
+to the port-write log. -/
+def portVal (w : Log) (p : Port) : Word :=
+  match w with
+  | [] => 0
+  | (q, v) :: rest => if q = p then v else portVal rest p
+
 /-! ## Runs -/
 
 /-- `n + k` instructions are `n` instructions, then `k` instructions with the rest of the input
@@ -237,6 +245,74 @@ theorem portAt_low (a : Addr) : portAt (a.setWidth 16) = none := by
 /-- `portAt` finds each port at its own address. -/
 theorem portAt_addr (p : Port) : portAt (p.addr.setWidth 16) = some p := by
   cases p <;> rfl
+
+/-- An ISA write to the address `a` changes the RAM word of the output port `p` exactly as a
+prepended `portAt a` entry changes `portVal`. `step_portVal` uses this lemma for both `swa` and
+`sw`.
+
+The proof splits on `portAt a`. If `a` is the address of an output port `q`, then `a` is below
+`dataWords` (1028), and both sides give `v` if `q = p`, and keep the old value otherwise. If `a`
+is not the address of an output port, then `a` differs from the address of `p`, thus both sides
+keep the old value. -/
+theorem write_portVal {ram : DAddr → Word} {w : Log} {p : Port}
+    (h : ram (p.addr.setWidth 16) = portVal w p) (a : DAddr) (v : Word) :
+    Isa.write dataWords ram a v (p.addr.setWidth 16) =
+      portVal ((match portAt a with | some q => [(q, v)] | none => []) ++ w) p := by
+  -- Split on whether `a` is one of the three output port addresses (`0x400..0x402`).
+  cases ha : portAt a with
+  | some q =>
+    -- `List.find?_some` extracts the predicate of `portAt`: `a` is the 16-bit address of `q`.
+    have heq : q.addr.setWidth 16 = a := by simpa using List.find?_some ha
+    -- Replace `a` with `q`'s address, then check all nine pairs of output ports `p` and `q`.
+    rw [← heq]
+    cases p <;> cases q <;>
+      simp [Isa.write, dataWords, Port.addr, ctlAddr, mosiAddr, sckAddr, portVal] at h ⊢ <;>
+      exact h
+  | none =>
+    -- `a` cannot be the address of `p`, because then `portAt_addr` gives `some p` in `ha`.
+    have hne : p.addr.setWidth 16 ≠ a := by
+      intro heq
+      rw [← heq, portAt_addr] at ha
+      cases ha
+    -- Whether `a` is in range or out of range, `Isa.write` leaves the word at `p` unchanged.
+    by_cases hlt : a.toNat < dataWords
+    · simp [Isa.write, hlt, hne, h]
+    · simp [Isa.write, hlt, h]
+
+/-- One `Ports.step` changes the RAM word of each output port `p` exactly as a prepended
+`portWrite` changes `portVal`. `ram_eq_portVal` applies this lemma at each step of a run.
+
+The world writes only `inAddr` (`0x403`), which is not an output port. Then a case split on the
+decoded instruction leaves `swa` and `sw`, and `write_portVal` closes each of them. Each other
+instruction keeps both the RAM and the log unchanged. -/
+theorem step_portVal {m : State} {w : Log} {p : Port}
+    (h : m.ram (p.addr.setWidth 16) = portVal w p) (y : Word) :
+    (Ports.step rom y m).ram (p.addr.setWidth 16) = portVal (portWrite rom m ++ w) p := by
+  -- The world writes `inAddr` (`0x403`), which differs from every output port (`0x400..0x402`).
+  have hin : p.addr.setWidth 16 ≠ inAddr := by cases p <;> decide
+  simp only [Ports.step, hin, ↓reduceIte, Isa.step, portWrite]
+  -- Split on the decoded instruction: only `swa` and `sw` write RAM or emit a port write.
+  cases decode (rom m.pc) with
+  | swa a => exact write_portVal h (a.setWidth 16) (m.stack.headD 0)
+  | sw => exact write_portVal h (m.stack.tail.headD 0) (m.stack.headD 0)
+  | _ => simpa using h
+
+/-- After `n` instructions from the zero start state, the RAM word of each output port `p` holds
+`portVal` of the cumulative port-write log `log rom M n`. `Main.lean` uses this theorem to equate
+each hardware output register with `portVal` of the log at each clock edge.
+
+The proof is an induction on `n`. At step `n + 1`, `run_add` splits off the last instruction,
+thus `step_portVal` advances the induction hypothesis. -/
+theorem ram_eq_portVal (rom : PAddr → Word) (x : Nat → Word) (n : Nat) (p : Port) :
+    (Ports.run rom x ⟨0, [], fun _ => 0⟩ n).ram (p.addr.setWidth 16) =
+      portVal (log rom (Ports.run rom x ⟨0, [], fun _ => 0⟩) n) p := by
+  induction n with
+  -- Before any instruction, the RAM holds 0 and the log is empty.
+  | zero => rfl
+  | succ n ih =>
+    -- Split the `n + 1` instructions into `n` instructions followed by one final `Ports.step`.
+    rw [run_add, Ports.run, Ports.run, log]
+    exact step_portVal ih (x (n + 0))
 
 /-- The machine state `m` with the log `w` is at `pc` with the stack `st`, and it holds the source
 state `s`: the RAM holds `s.mem`, and the log is `s.out`. -/
