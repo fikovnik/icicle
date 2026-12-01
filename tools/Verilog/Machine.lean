@@ -9,16 +9,17 @@ of the registers and of the port registers, and the three memories.
 
 The file has three parts:
 
-* `computerFlat`: the circuit `computer` with one input bus and one output bus. The printer of
-  `tools/Verilog/Printer.lean` emits it as the module `computer`.
+* `computerFlat`: the circuit `computer` with one input bus and one output bus, together with
+  `eval_computerFlat`, which verifies every input and output bit offset against `Computer.cycle`.
+  The printer of `tools/Verilog/Printer.lean` emits it as the module `computer`.
 * `machine`: the Verilog text of the module `machine`, with the flip-flops, the memories, and the
   module `computer`. Its `always` block is `Computer.tick` in Verilog.
 * `machineBench`: a test bench. Before each clock edge, it drives a word of an input stream on the
   port `x`. After each clock edge, it compares the registers and the port registers of the module
   with the registers and the port registers of `Computer.run Computer.fn`.
 
-This file has no proofs. It is part of the trusted base: no proof shows that the module `machine`
-implements `Computer.tick`. The test bench is a test, not a proof.
+The Verilog strings `machine` and `machineBench` are part of the trusted base: no proof shows that
+the module `machine` implements `Computer.tick`. The test bench is a test, not a proof.
 -/
 
 namespace Hw
@@ -43,8 +44,7 @@ def PortB.flat {a : Nat} (p : PortB V a) : Bus V (16 + (a + (1 + a))) :=
   106, the write enable 107, the write address 108 to 117, and the word 118 to 133. Then the next
   port registers 0 to 3: 134 to 149, 150 to 165, 166 to 181, and 182 to 197.
 
-The offsets are hard-coded numbers. No proof covers them: only the test bench detects a wrong
-offset. -/
+`eval_computerFlat` verifies every input and output bit offset against `Computer.cycle`. -/
 def computerFlat (i : Bus V 181) : Circuit V (Bus V 198) := do
   let r : RegsB V := ⟨Bus.take 12 i, Bus.take 16 (Bus.drop 12 i), Bus.take 16 (Bus.drop 28 i),
     Bus.take 8 (Bus.drop 44 i), i[52]⟩
@@ -58,6 +58,188 @@ def computerFlat (i : Bus V 181) : Circuit V (Bus V 198) := do
     .append (.cons n.phase .nil) (.append n.sp (.append n.n (.append n.t n.pc)))
   pure (.append (o.io 3) (.append (o.io 2) (.append (o.io 1) (.append (o.io 0)
     (.append o.ram.flat (.append o.stk.flat (.append o.rom regs)))))))
+
+/-- Unpack a 53-bit register bus into `Regs`, with the layout of `o[52:0]` in the Verilog module
+`machine`. -/
+def Regs.ofBits (w : BitVec 53) : Regs :=
+  ⟨w.extractLsb' 0 12, w.extractLsb' 12 16, w.extractLsb' 28 16, w.extractLsb' 44 8, w[52]⟩
+
+/-- Unpack a memory port bus (`word ++ addr ++ we ++ read`) into `Port a`, with the layout of the
+`stk` (`o[96:64]`) and `ram` (`o[133:97]`) slices of the Verilog module `machine`. -/
+def Port.ofBits {a : Nat} (w : BitVec (16 + (a + (1 + a)))) : Port a :=
+  ⟨w.extractLsb' 0 a,
+    if w[a] then some (w.extractLsb' (a + 1) a, w.extractLsb' (2 * a + 1) 16) else none⟩
+
+/-- Unpack the 198-bit output port `o` of `computerFlat` back into `Computer.Out`. The bit slices
+are exactly the slices that the Verilog module `machine` reads (`o[52:0]`, `o[63:53]`,
+`o[96:64]`, `o[133:97]`, and `o[197:134]`). -/
+def Computer.Out.ofBits (o : BitVec 198) : Computer.Out where
+  next := Regs.ofBits (o.extractLsb' 0 53)
+  rom := o.extractLsb' 53 11
+  stk := Port.ofBits (o.extractLsb' 64 33)
+  ram := Port.ofBits (o.extractLsb' 97 37)
+  io
+    | 0 => o.extractLsb' 134 16 | 1 => o.extractLsb' 150 16
+    | 2 => o.extractLsb' 166 16 | 3 => o.extractLsb' 182 16
+
+/-- A slice wholly inside the low vector `b` of `a ++ b` ignores `a`. `ofBits_pack` uses this
+lemma and `extractLsb'_append_hi` to unpack nested `Bus.append` trees. -/
+theorem extractLsb'_append_lo {n m s l : Nat} (a : BitVec n) (b : BitVec m) (h : s + l ≤ m) :
+    (a ++ b).extractLsb' s l = b.extractLsb' s l := by
+  ext k hk; simp [BitVec.getLsbD_append, show s + k < m by omega]
+
+/-- A slice wholly inside the high vector `a` of `a ++ b` shifts its start index by `m`. -/
+theorem extractLsb'_append_hi {n m s l : Nat} (a : BitVec n) (b : BitVec m) (h : m ≤ s) :
+    (a ++ b).extractLsb' s l = a.extractLsb' (s - m) l := by
+  ext k hk; simp [BitVec.getLsbD_append, show ¬(s + k < m) by omega,
+    show s + k - m = s - m + k by omega]
+
+/-- `extractLsb' 0 n` of an `n`-bit vector is the vector itself. -/
+theorem extractLsb'_self {n : Nat} (a : BitVec n) : a.extractLsb' 0 n = a := by
+  ext k hk; simp
+
+/-- Bit `k` of `a ++ b` comes from `b` when `k < m`. -/
+theorem getElem_append_lo {n m k : Nat} (a : BitVec n) (b : BitVec m) (hk : k < n + m)
+    (h : k < m) : (a ++ b)[k] = b[k] := by
+  simp [BitVec.getElem_append, h]
+
+/-- Bit `k` of `a ++ b` comes from `a` at index `k - m` when `m ≤ k`. -/
+theorem getElem_append_hi {n m k : Nat} (a : BitVec n) (b : BitVec m) (hk : k < n + m)
+    (h : m ≤ k) : (a ++ b)[k] = a[k - m] := by
+  simp [BitVec.getElem_append, show ¬(k < m) by omega]
+
+/-- The low `l₂` bits of a slice `x.extractLsb' s l₁` (with `l₂ ≤ l₁`) are `x.extractLsb' s l₂`.
+`eval_computerFlat` uses this lemma to simplify `Bus.take l₂ (Bus.drop s i)`. -/
+theorem extractLsb'_zero_extractLsb' {w s l₁ l₂ : Nat} (x : BitVec w) (h : l₂ ≤ l₁) :
+    (x.extractLsb' s l₁).extractLsb' 0 l₂ = x.extractLsb' s l₂ := by
+  ext k hk; simp [show k < l₁ by omega]
+
+/-- `Regs.ofBits` recovers `r.toRegs` from a packed `RegsB Bool`. `ofBits_pack` uses it for
+`o.next`. -/
+theorem ofBits_regs (r : RegsB Bool) :
+    Regs.ofBits (Bus.append (.cons r.phase .nil)
+      (.append r.sp (.append r.n (.append r.t r.pc)))).toBitVec = r.toRegs := by
+  simp only [Regs.ofBits, RegsB.toRegs, Bus.toBitVec_append, Bus.toBitVec]
+  congr 1
+  · repeat rw [extractLsb'_append_lo _ _ (by omega)]
+    exact extractLsb'_self _
+  · rw [extractLsb'_append_lo _ _ (by omega), extractLsb'_append_lo _ _ (by omega),
+      extractLsb'_append_lo _ _ (by omega), extractLsb'_append_hi _ _ (by omega)]
+    exact extractLsb'_self _
+  · rw [extractLsb'_append_lo _ _ (by omega), extractLsb'_append_lo _ _ (by omega),
+      extractLsb'_append_hi _ _ (by omega)]
+    exact extractLsb'_self _
+  · rw [extractLsb'_append_lo _ _ (by omega), extractLsb'_append_hi _ _ (by omega)]
+    exact extractLsb'_self _
+  · rw [getElem_append_hi _ _ _ (by omega)]
+    simp
+
+/-- `Port.ofBits` recovers `p.toPort` from `p.flat`, for any address width `a`. `ofBits_pack` uses
+it for both `stk` (`a = 8`) and `ram` (`a = 10`). -/
+theorem ofBits_port {a : Nat} (p : PortB Bool a) :
+    Port.ofBits p.flat.toBitVec = p.toPort := by
+  simp only [Port.ofBits, PortB.toPort, PortB.flat, Bus.toBitVec_append, Bus.toBitVec]
+  congr 1
+  · rw [extractLsb'_append_lo _ _ (by omega), extractLsb'_append_lo _ _ (by omega),
+      extractLsb'_append_lo _ _ (by omega)]
+    exact extractLsb'_self _
+  · have hwe : (p.word.toBitVec ++ (p.addr.toBitVec ++ (BitVec.nil.concat p.we ++ p.read.toBitVec)))[a] =
+        p.we := by
+      rw [getElem_append_lo _ _ _ (by omega), getElem_append_lo _ _ _ (by omega),
+        getElem_append_hi _ _ _ (by omega)]
+      simp
+    rw [hwe]
+    cases p.we
+    · rfl
+    · simp only [↓reduceIte, Option.some.injEq, Prod.mk.injEq]
+      constructor
+      · rw [extractLsb'_append_lo _ _ (by omega), extractLsb'_append_hi _ _ (by omega),
+          show a + 1 - (1 + a) = 0 by omega]
+        exact extractLsb'_self _
+      · rw [extractLsb'_append_hi _ _ (by omega), show 2 * a + 1 - (a + (1 + a)) = 0 by omega]
+        exact extractLsb'_self _
+
+/-- `Computer.Out.ofBits` recovers `o.toOut` from the packed 198-bit bus of
+`o : Computer.OutB Bool`. `eval_computerFlat` uses this lemma to verify all output bit offsets.
+
+The proof strips the seven top-level `Bus.append` layers for each field (`next`, `rom`, `stk`,
+`ram`, and `io 0..3`). It delegates the register and port layouts to `ofBits_regs` and
+`ofBits_port`. -/
+theorem ofBits_pack (o : Computer.OutB Bool) :
+    let n := o.next
+    let regs : Bus Bool 53 :=
+      .append (.cons n.phase .nil) (.append n.sp (.append n.n (.append n.t n.pc)))
+    let bus : Bus Bool 198 := .append (o.io 3) (.append (o.io 2) (.append (o.io 1)
+      (.append (o.io 0) (.append o.ram.flat (.append o.stk.flat (.append o.rom regs))))))
+    Computer.Out.ofBits bus.toBitVec = o.toOut := by
+  intro n regs bus
+  simp only [Computer.Out.ofBits, Computer.OutB.toOut, bus, Bus.toBitVec_append]
+  congr 1
+  · -- `next` (bits 0..52): strip all outer layers, then unpack with `ofBits_regs`.
+    repeat rw [extractLsb'_append_lo _ _ (by omega)]
+    rw [extractLsb'_self]
+    exact ofBits_regs o.next
+  · -- `rom` (bits 53..63).
+    repeat rw [extractLsb'_append_lo _ _ (by omega)]
+    rw [extractLsb'_append_hi _ _ (by omega)]
+    exact extractLsb'_self _
+  · -- `stk` (bits 64..96): strip the layers around `o.stk.flat`, then unpack with `ofBits_port`.
+    repeat rw [extractLsb'_append_lo _ _ (by omega)]
+    rw [extractLsb'_append_hi _ _ (by omega), extractLsb'_self]
+    exact ofBits_port o.stk
+  · -- `ram` (bits 97..133): strip the layers around `o.ram.flat`, then unpack with `ofBits_port`.
+    repeat rw [extractLsb'_append_lo _ _ (by omega)]
+    rw [extractLsb'_append_hi _ _ (by omega), extractLsb'_self]
+    exact ofBits_port o.ram
+  · -- `io` (bits 134..197): check each of the four port registers `0..3`.
+    funext idx
+    match idx with
+    | 0#2 =>
+      simp only
+      repeat rw [extractLsb'_append_lo _ _ (by omega)]
+      rw [extractLsb'_append_hi _ _ (by omega)]
+      exact extractLsb'_self _
+    | 1#2 =>
+      simp only
+      repeat rw [extractLsb'_append_lo _ _ (by omega)]
+      rw [extractLsb'_append_hi _ _ (by omega)]
+      exact extractLsb'_self _
+    | 2#2 =>
+      simp only
+      rw [extractLsb'_append_lo _ _ (by omega), extractLsb'_append_hi _ _ (by omega)]
+      exact extractLsb'_self _
+    | 3#2 =>
+      simp only
+      rw [extractLsb'_append_hi _ _ (by omega)]
+      exact extractLsb'_self _
+
+/-- `computerFlat` computes `Computer.cycle` with the bit layout of the Verilog module `machine`.
+If any input or output bit offset in `computerFlat` is wrong, this proof fails.
+
+The proof unfolds `computerFlat` and rewrites with `ofBits_pack` to unpack the 198-bit output. It
+rewrites with `eval_computer` to replace the circuit with `Computer.cycle`. Then `simp` normalizes
+each input slice with `BitVec.setWidth_eq_extractLsb'` and `extractLsb'_zero_extractLsb'`. -/
+theorem eval_computerFlat (i : Bus Bool 181) :
+    let v := i.toBitVec
+    let r : Regs := ⟨v.extractLsb' 0 12, v.extractLsb' 12 16, v.extractLsb' 28 16,
+      v.extractLsb' 44 8, v[52]⟩
+    let io : BitVec 2 → Word
+      | 0 => v.extractLsb' 117 16 | 1 => v.extractLsb' 133 16
+      | 2 => v.extractLsb' 149 16 | 3 => v.extractLsb' 165 16
+    Computer.Out.ofBits (computerFlat i).eval.toBitVec =
+      Computer.cycle r io (v.extractLsb' 101 16) (v.extractLsb' 53 16)
+        (v.extractLsb' 69 16) (v.extractLsb' 85 16) := by
+  -- Evaluate `computerFlat` by `ofBits_pack` and `eval_computer`, then normalize all input slices.
+  simp only [computerFlat, Circuit.eval_bind, Circuit.eval_pure]
+  rw [ofBits_pack, eval_computer]
+  -- Rewrite each input bus (`RegsB.toRegs` and the four `io` slices) as `extractLsb'` of `i.toBitVec`.
+  simp (disch := omega) [RegsB.toRegs, BitVec.setWidth_eq_extractLsb',
+    extractLsb'_zero_extractLsb']
+  congr 1
+  funext idx
+  match idx with
+  | 0 | 1 | 2 | 3 =>
+    simp (disch := omega) [BitVec.setWidth_eq_extractLsb', extractLsb'_zero_extractLsb']
 
 /-- The Verilog module `machine`: the computer with its clock. The parameter `ROM` is the file of
 the ROM words. The port `x` is the input word. The port `regs` exposes the registers, and the port

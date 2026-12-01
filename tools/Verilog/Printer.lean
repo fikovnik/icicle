@@ -10,9 +10,9 @@ Verilog net name. For the modules `alu` and `demo`, the same value `f` goes to t
 the proofs come from the same value.
 
 The module `computer` is different. The printer takes `computerFlat` of
-`tools/Verilog/Machine.lean`: the circuit `computer` with one input bus and one output bus. No
-theorem covers `computerFlat`. The test bench `machine_tb` detects a wrong offset in it, because
-its expected values come from `Computer.fn`, not from `computerFlat`.
+`tools/Verilog/Machine.lean`: the circuit `computer` with one input bus and one output bus.
+`eval_computerFlat` verifies its bit offsets against `Computer.cycle`, and `machine_tb` tests the
+Verilog module `machine` that instantiates it.
 
 The input port is always `i`, and the output port is always `o`. Thus a port name cannot clash
 with the name `w{k}` of a cell net. The port widths come from the type of `f`.
