@@ -275,9 +275,10 @@ theorem eval_cpu (r : RegsB Bool) (spDown : Bus Bool 8) (ir c m : Bus Bool 16)
     rw [show (ir.toBitVec.setWidth 4).setWidth 3 = ir.toBitVec.setWidth 3 by simp] at hd
     -- Split all tests of `decode` and `Instr.ofOp` in `hd`: 22 cases.
     repeat' split at hd
-    -- In each case, `hd` gives `decode ir` with its fields as slices of `ir`. Split on `unary` in
-    -- the `alu` cases, thus `Sel.ofInstr` and `cycle` take the same branch (`keep` or `shrink`).
-    all_goals cases hu : (AluOp.ofCode (ir.toBitVec.setWidth 3)).unary <;>
-      simp [hd, hu, hs, eval_decoder, Sel.ofInstr]
+    -- In each case, `hd` gives `decode ir` with its fields as slices of `ir`. The non-ALU cases
+    -- close at once. The eight `alu` cases stay open, and a split on `unary` makes their `keep`
+    -- and `shrink` branches agree.
+    all_goals simp [hd, hs, eval_decoder, Sel.ofInstr]
+    all_goals by_cases hu : (AluOp.ofCode (ir.toBitVec.setWidth 3)).unary = true <;> simp [hu, hs]
 
 end Hw

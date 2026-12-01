@@ -70,11 +70,14 @@ def eval : Circuit Bool α → α
   | cell c rest => eval (rest c.eval)
 
 /-- The number of NAND gates of a circuit. A wire of type `Unit` has no value and no name,
-because this function only counts. -/
-def gateCount : Circuit Unit α → Nat
-  | ret _ => 0
-  | cell (.const _) rest => gateCount (rest ())
-  | cell (.nand _ _) rest => gateCount (rest ()) + 1
+because this function only counts. The function is tail-recursive with an accumulator, thus a
+large circuit does not overflow the stack. -/
+def gateCount (c : Circuit Unit α) : Nat := go 0 c
+where
+  go (acc : Nat) : Circuit Unit α → Nat
+    | ret _ => acc
+    | cell (.const _) rest => go acc (rest ())
+    | cell (.nand _ _) rest => go (acc + 1) (rest ())
 
 /-- A circuit with no cells gives its result. -/
 @[simp] theorem eval_pure (a : α) : (pure a : Circuit Bool α).eval = a := rfl

@@ -101,7 +101,9 @@ def computer (r : RegsB V) (io : BitVec 2 → Bus V 16) (x ir c m : Bus V 16) :
   let p0 ← wr 0
   let p1 ← wr 1
   let p2 ← wr 2
-  let p3 ← Bus.mux2 r.phase x (← wr 3)
+  -- Port 3 is the input register. A fetch cycle does no data write (`dataWe = 0`), and an execute
+  -- cycle loads `x`.
+  let p3 ← Bus.mux2 r.phase x (io 3)
   return {
     next := o.next
     rom := Bus.take 11 r.pc
@@ -197,9 +199,15 @@ theorem eval_computer (r : RegsB Bool) (io : BitVec 2 → Bus Bool 16) (x ir c m
     match i with | 0 | 1 | 2 | 3 => simp [put.eq_2]
   -- A data write: `put_ite` rewrites the write as an `if`. `@eq_comm` turns `0 = a` of the model
   -- into `a = 0`, the `simp` form of the circuit test `0 ^^^ a = 0`.
+  -- For port 3, `o.dataWe = true` implies `r.phase = true` by `hcpu`, thus both sides load `x`.
   case true =>
     funext i
-    match i with | 0 | 1 | 2 | 3 => simp [Computer.put_ite, @eq_comm _ 0#2]
+    match i with
+    | 0 | 1 | 2 => simp [Computer.put_ite, @eq_comm _ 0#2]
+    | 3 =>
+      cases hp : r.phase
+      · simp [hw, hp, Hw.cycle, OutB.toOut, RegsB.toRegs] at hcpu
+      · simp
 
 /-! ## The computer runs the ISA -/
 
@@ -232,7 +240,7 @@ induction on `k`, generalized over the state `s` and the stream `x`:
   words closes the goal. `2 * (i + 1) + 1` and `2 * i + 1 + 2` are definitionally equal. -/
 theorem run_computer (rom : BitVec 11 → Word) (x : Nat → Word) (s : Computer.State) (k : Nat)
     (hp : s.regs.phase = false)
-    (hok : ∀ j, j < k → StackOk 255 (Computer.program rom) 1028
+    (hok : ∀ j, j < k → StackOk 255 (Computer.program rom) Ports.dataWords
       (Ports.run (Computer.program rom) (fun i => x (2 * i + 1)) s.abs j)) :
     (Computer.run Computer.fn rom x s (2 * k)).abs =
       Ports.run (Computer.program rom) (fun i => x (2 * i + 1)) s.abs k := by

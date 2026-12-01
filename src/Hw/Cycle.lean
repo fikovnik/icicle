@@ -336,12 +336,13 @@ namespace Computer
 check has no effect. `by_cases` gives one goal for each outcome of the check, and `simp` simplifies
 the two sides. If `a` is 1028 or more, it is also 1024 or more. -/
 theorem read_data (ram : BitVec 10 → Word) (io : BitVec 2 → Word) (a : DAddr) :
-    read 1028 (data ram io) a = data ram io a := by
-  by_cases h : a.toNat < 1028
+    read Ports.dataWords (data ram io) a = data ram io a := by
+  by_cases h : a.toNat < Ports.dataWords
   -- The address is in range, so `Isa.read` returns `data ram io a`.
   · simp [Isa.read, h]
   -- The address is 1028 or more, so it is also not below 1024 and both sides return 0.
-  · simp [Isa.read, data, h, show ¬a.toNat < 1024 by omega]
+  · simp only [Ports.dataWords] at h ⊢
+    simp [Isa.read, data, h, show ¬a.toNat < 1024 by omega]
 
 /-- A write under the condition `c` is an `if` at each address `y`. `by_cases` gives one goal for
 each outcome of `c`, and `simp` simplifies the two sides.
@@ -370,13 +371,13 @@ less than 1024 and equal modulo 1024, then `y = a`. -/
 theorem write_data (ram : BitVec 10 → Word) (io : BitVec 2 → Word) (a : DAddr) (v : Word) :
     data (put (if a.toNat < 1024 then some (a.setWidth 10, v) else none) ram)
       (put (if 1024 ≤ a.toNat ∧ a.toNat < 1028 then some (a.setWidth 2, v) else none) io) =
-      write 1028 (data ram io) a v := by
+      write Ports.dataWords (data ram io) a v := by
   funext y
   -- Move the application to `y` inside the outer `if` of `Isa.write`.
   rw [Isa.write, apply_ite (fun f : DAddr → Word => f y)]
   -- Unfold `data`, rewrite each conditional `put` as an `if` with `put_ite`, and rewrite each
   -- 16-, 10-, or 2-bit address equality as a `Nat` equality (modulo 1024 or 4).
-  simp only [data, put_ite, BitVec.toNat_eq, BitVec.toNat_setWidth]
+  simp only [data, Ports.dataWords, put_ite, BitVec.toNat_eq, BitVec.toNat_setWidth]
   -- Split all nested `if` branches: 15 cases. In each case, either the two sides are the same
   -- word (`rfl`), or the range and modular conditions contradict each other (`omega`).
   repeat' split
@@ -390,7 +391,7 @@ theorem data_world (ram : BitVec 10 → Word) (io : BitVec 2 → Word) (x : Word
       fun a => if a = Ports.inAddr then x else data ram io a := by
   -- Instantiate `write_data` at `Ports.inAddr` (1027) so `simp` reduces the RAM and port tests.
   have h := write_data ram io Ports.inAddr x
-  simp [Ports.inAddr, put, Isa.write] at h
+  simp [Ports.inAddr, Ports.dataWords, put, Isa.write] at h
   exact h
 
 /-! ## Two clock edges do one instruction -/
@@ -455,7 +456,7 @@ The proof has four steps:
 
 `case'` selects goals by their tags, and it does not have to close them. -/
 theorem tick_tick (rom : BitVec 11 → Word) (x₁ x₂ : Word) (s : State)
-    (hp : s.regs.phase = false) (hok : StackOk 255 (program rom) 1028 s.abs) :
+    (hp : s.regs.phase = false) (hok : StackOk 255 (program rom) Ports.dataWords s.abs) :
     (tick cycle rom x₂ (tick cycle rom x₁ s)).abs = Ports.step (program rom) x₂ s.abs ∧
       (tick cycle rom x₂ (tick cycle rom x₁ s)).regs.phase = false := by
   -- `obtain` destructures the state and names each field, in the field order of `State` and
@@ -489,7 +490,7 @@ theorem tick_tick (rom : BitVec 11 → Word) (x₁ x₂ : Word) (s : State)
   -- * `Bool.false_eq_true`, `true_and`, `ite_true`, and `ite_false` remove each `if` on a known
   --   `Bool`, and also the phase check for the input register.
   -- * `and_true` removes the conjunct `phase = false` of the goal after `simp only` proves it.
-  all_goals simp only [tick, cycle, Hw.cycle, State.abs, Ports.step, Ports.dataWords, step,
+  all_goals simp only [tick, cycle, Hw.cycle, State.abs, Ports.step, step,
     program, pop, Option.bind, put.eq_1, put.eq_2, read_data, write_data, data_world,
     hi, Instr.needs, AluOp.unary, length_stack, List.length_cons, List.length_tail,
     Bool.false_eq_true, true_and, ite_true, ite_false, and_true] at hneeds hdepth ⊢
