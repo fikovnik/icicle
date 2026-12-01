@@ -386,6 +386,36 @@ theorem data_world (ram : BitVec 10 → Word) (io : BitVec 2 → Word) (x : Word
 
 /-! ## Two clock edges execute one instruction -/
 
+/-- Each clock edge toggles `phase`: a fetch cycle becomes an execute cycle, and an execute cycle
+becomes a fetch cycle. `Hw.run_io_odd` uses it to show that each even edge starts a fetch cycle.
+
+The proof is a case split on `phase`. The fetch cycle sets `phase` to `true`. In the execute cycle,
+each instruction uses `grow`, `keep`, or `shrink`, and each of these helpers sets `phase` to
+`false`. -/
+theorem tick_phase (rom : BitVec 11 → Word) (x : Word) (s : State) :
+    (tick cycle rom x s).regs.phase = !s.regs.phase := by
+  obtain ⟨⟨pc, t, a, sp, phase⟩, ir, c, m, stk, ram, io⟩ := s
+  cases phase
+  -- The fetch cycle sets `phase` to `true`.
+  · rfl
+  -- In the execute cycle, each instruction sets `phase` to `false`.
+  · simp only [tick, cycle, Hw.cycle]
+    cases decode ir with
+    | alu op => cases op <;> rfl
+    | _ => rfl
+
+/-- A fetch-cycle clock edge does not change the four port registers. `Hw.run_io_odd` uses this
+lemma to prove that the output pins stay unchanged on odd clock edges.
+
+With `phase = false`, `Hw.cycle` performs no data write, and the input register does not load `x`.
+As a result, every port register keeps its word. -/
+theorem tick_fetch (rom : BitVec 11 → Word) (x : Word) (s : State)
+    (hp : s.regs.phase = false) :
+    (tick cycle rom x s).io = s.io := by
+  obtain ⟨⟨pc, t, a, sp, phase⟩, ir, c, m, stk, ram, io⟩ := s
+  cases hp
+  rfl
+
 /-- Two clock edges of the computer execute one `Ports.step` instruction when the stack premise
 `StackOk 255` holds. The bound 255 comes from the 8-bit register `sp`, which counts at most 255
 stack words. For example, a `push` on a 255-word stack wraps `sp + 1` to 0 and makes the

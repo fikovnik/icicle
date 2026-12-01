@@ -255,4 +255,32 @@ theorem run_computer (rom : BitVec 11 → Word) (x : Nat → Word) (s : Computer
     rw [hstep]
     exact hok (j + 1) (by omega)
 
+/-- From the start of a fetch cycle (`hp`), each odd clock edge preserves the four port registers
+from the preceding even edge. As a result, the output pins hold their values across both cycles
+of each instruction and cannot glitch on a fetch edge. `Compiler.compile_computer` uses this
+theorem to relate the hardware output pins at every clock edge to the source port writes.
+
+`Computer.fn_eq` replaces the circuit with the model `Computer.cycle`. The proof then proceeds
+by induction on `k`, generalized over the state `s` and the input stream `x`:
+
+* `k = 0`: edge 1 is a single fetch edge from `s`, which preserves `s.io` (`Computer.tick_fetch`).
+* `k + 1`: two clock edges flip `phase` twice (`Computer.tick_phase`) and return to a fetch
+  cycle. Applying `ih` to the state after those two edges closes the goal. -/
+theorem run_io_odd (rom : BitVec 11 → Word) (x : Nat → Word) (s : Computer.State) (k : Nat)
+    (hp : s.regs.phase = false) :
+    (Computer.run Computer.fn rom x s (2 * k + 1)).io =
+      (Computer.run Computer.fn rom x s (2 * k)).io := by
+  -- Replace the gate-level circuit `Computer.fn` with the word-level model `Computer.cycle`.
+  rw [Computer.fn_eq]
+  -- Generalize `s` and `x` because each step advances the state and shifts `x` by two edges.
+  induction k generalizing s x with
+  -- Edge 1 is a single fetch edge from `s`. By `tick_fetch`, it preserves all four port registers.
+  | zero => exact Computer.tick_fetch rom (x 0) s hp
+  | succ k ih =>
+    -- Advance both sides by two clock edges. Flipping `phase` twice (`tick_phase`) returns to a
+    -- fetch cycle.
+    exact ih (fun i => x (i + 2))
+      (Computer.tick Computer.cycle rom (x 1) (Computer.tick Computer.cycle rom (x 0) s))
+      (by rw [Computer.tick_phase, Computer.tick_phase, hp]; rfl)
+
 end Hw
