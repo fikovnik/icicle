@@ -229,6 +229,13 @@ theorem start_abs : start.abs = ⟨0, [], fun _ => 0⟩ := by
   funext a
   simp [data]
 
+/-- `start` with arbitrary read data `ir`, `c`, and `m` represents the same ISA start state,
+because `State.abs` ignores the read data. `Main.lean` uses this lemma so that `end_to_end` matches
+the Verilog module `machine`, which leaves `ir`, `c`, and `m` uninitialized. -/
+theorem start_abs_read (ir c m : Word) :
+    ({ start with ir, c, m } : State).abs = ⟨0, [], fun _ => 0⟩ :=
+  start_abs
+
 end Computer
 
 /-! ## The stack memory -/
