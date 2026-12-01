@@ -54,7 +54,7 @@ def clearFormula (w h : Nat) : Nat :=
 -- The formula is exact on two more screens.
 #guard [(3, 3), (16, 8)].all fun (w, h) => clearRun w h == clearFormula w h
 
-/-- info: ROM words: 971
+/-- info: ROM words: 967
 1 ms of wait: 12516 instructions
 frame, no move: 125290 (10.02 ms)
 frame, move: 248745 (19.89 ms)

@@ -104,8 +104,12 @@ def Op.lower : Op → CoreLang.Expr → CoreLang.Expr → Except String CoreLang
   | .and, a, b => pure (.op .and a b)
   | .or, a, b => pure (.op .or a b)
   | .mul, a, b => return num ((← value a) * (← value b))
-  | .shl, a, k => return (← value k).toNat.repeat .shl a
-  | .shr, a, k => return (← value k).toNat.repeat (.op .shr (.lit 0)) a
+  | .shl, a, k => do
+    let n := (← value k).toNat
+    return if n < 16 then n.repeat .shl a else .lit 0
+  | .shr, a, k => do
+    let n := (← value k).toNat
+    return if n < 16 then n.repeat (.op .shr (.lit 0)) a else .lit 0
   | .eq, a, b => pure (.op .eq a b)
   | .ne, a, b => pure (isZero (.op .eq a b))
   | .lt, a, b => pure (.op .ltu a b)
@@ -143,7 +147,9 @@ def expr (sc : Scope) : Expr → Except String CoreLang.Expr
     | .val w => pure (num w)
     | .var a | .fn _ _ a => pure (.var a)
     | .port _ => throw s!"'{x}' is a port, which a program cannot read"
-  | .idx x i => do return .load (← elem sc x (← expr sc i))
+  | .idx x i => do
+    let e ← elem sc x (← expr sc i)
+    return match value e with | .ok w => .var (w.setWidth 10) | .error _ => .load e
   | .not e => do return fold (isZero (← expr sc e))
   | .compl e => do return fold (.op .not (.lit 0) (← expr sc e))
   | .bin o a b => do return fold (← o.lower (← expr sc a) (← expr sc b))
@@ -156,7 +162,9 @@ def set (sc : Scope) (p : Expr) (v : CoreLang.Expr) : Except String CoreLang.Stm
     | .var a => pure (.set a v)
     | .port q => pure (.out q v)
     | _ => throw s!"'{x}' is not a variable"
-  | .idx x i => return .store (← elem sc x (← expr sc i)) v
+  | .idx x i => do
+    let e ← elem sc x (← expr sc i)
+    return match value e with | .ok w => .set (w.setWidth 10) v | .error _ => .store e v
   | _ => throw "the left side of '=' is not a variable"
 
 /-! ## Statements and declarations -/
@@ -210,14 +218,18 @@ def decl (o : Out) : Decl → M Out
     newName x
     let n := (← value (← expr o.sc n)).toNat
     unless init.length ≤ n do throw s!"'{x}' has more start values than words"
+    let vals ← (init.mapM (expr o.sc) : Except String _)
     let sc := (x, .var (← alloc n)) :: o.sc
-    let sets ← init.zipIdx.mapM fun (e, i) => do set sc (.idx x (.num i)) (← expr sc e)
+    let sets ← (vals.zipIdx.mapM fun (v, i) => set sc (.idx x (.num i)) v : Except String _)
     return { o with sc, init := sets.foldl .seq o.init }
   | .fn f ps b => do
     newName f
-    ps.forM fun p => do
+    let mut seen : List String := []
+    for p in ps do
       newName p
       if p == f then throw s!"'{p}' is a parameter with the name of its function"
+      if seen.contains p then throw s!"'{p}' is a duplicate parameter of '{f}'"
+      seen := p :: seen
     let as ← ps.mapM fun _ => alloc 1
     let r ← alloc 1
     let body ← block ((f, .var r) :: ps.zip (as.map .var) ++ o.sc) b
