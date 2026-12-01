@@ -1,6 +1,7 @@
 import Lean
 import Pong
 import Sw.CoreLangLemmas
+import Main
 
 /-! # Pong follows its rules
 
@@ -491,9 +492,46 @@ theorem follows : Claim := by
   | zero => exact setup_ok keys
   | succ k ih => exact loop_ok _ _ (keys k) ih
 
+/-- The compiled ROM program of Pong on `board`, with its ROM size bound proved in the kernel. -/
+def compiled : Asm.Program := ⟨Compiler.code prog, [], by decide +kernel⟩
+
+/-- `prog` compiles to `compiled`: both the 255-word stack bound and the 2048-word ROM bound hold
+by kernel evaluation (`decide +kernel`). `pong_computer` uses this theorem, thus it needs no
+unverified premise about the compilation. -/
+theorem compile_prog : Compiler.compile prog = .ok compiled := by
+  simp only [Compiler.compile, Asm.Program.ofCode, compiled]
+  have hd : max (prog.setup.depth (Compiler.procs [] 1 prog.procs).2)
+      (prog.loop.depth (Compiler.procs [] 1 prog.procs).2) ≤ 255 := by decide +kernel
+  have hf : (Compiler.code prog).length ≤ Asm.romSize := by decide +kernel
+  simp [hd, hf]
+
+-- `compiled` has exactly the instructions that `emit` writes to the Pong ROM, and the
+-- compilation does not fail.
+#guard match Pong.rom Pong.board with
+  | .ok p => p.code == compiled.code
+  | .error _ => false
+
+/-- The game on the computer circuit follows the rules of Pong (`app/PongSpec.lean`). Here `M j`
+is the ISA state after `2 * j` clock edges from `Hw.Computer.start` with arbitrary initial read
+latches `ir`, `c`, and `m`. Frame `i` reads the input word `x (2 * t i + 1)`. At time `t k`, the
+RAM words from `base` show the spec game at frame `k`.
+
+The proof combines `Compiler.end_to_end` (with `compile_prog`) and `follows`. -/
+theorem pong_computer (x : Nat → Word) (ir c m : Word) :
+    let M : Nat → Isa.State := fun j =>
+      (Hw.Computer.run Hw.Computer.fn compiled.rom x { Hw.Computer.start with ir, c, m } (2 * j)).abs
+    ∃ t : Nat → Nat, (∀ k, t k < t (k + 1)) ∧ ∀ k,
+      Pong.Spec.Shows base (fun a => (M (t k)).ram (a.setWidth 16))
+        (Pong.Spec.run Pong.board (fun i => x (2 * t i + 1)) k) := by
+  -- `end_to_end` with `compile_prog` gives the frame times `t` and the RAM agreement `h` at each
+  -- frame.
+  obtain ⟨-, t, ht, -, h⟩ := Compiler.end_to_end prog compiled compile_prog x ir c m
+  -- `(h k).1` rewrites the hardware RAM lookup in `Shows` directly to the source memory of `follows`.
+  exact ⟨t, ht, fun k => by simpa [(h k).1] using follows (fun i => x (2 * t i + 1)) k⟩
+
 -- The proof uses only the three permitted axioms.
-/-- info: 'Pong.Correct.follows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Pong.Correct.pong_computer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms follows
+#print axioms pong_computer
 
 end Pong.Correct
