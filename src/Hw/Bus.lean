@@ -229,8 +229,7 @@ def take (m : Nat) (a : Bus α (k + m)) : Bus α m := ofFn m fun i => a[i.1]
 /-- The wires from bit `m` up. -/
 def drop (m : Nat) (a : Bus α (k + m)) : Bus α k := ofFn k fun i => a[m + i.1]
 
-/-- Concatenates `hi` above `lo` in the same bit order as `hi ++ lo` on `BitVec`. Because no proof
-uses `append`, it has no law. -/
+/-- Concatenates `hi` above `lo` in the same bit order as `hi ++ lo` on `BitVec`. -/
 def append (hi : Bus α k) (lo : Bus α m) : Bus α (k + m) :=
   ofFn (k + m) fun i => if h : i < m then lo[i.1] else hi[i.1 - m]
 
@@ -254,6 +253,12 @@ bit at index `m + i`. -/
 @[simp] theorem toBitVec_drop (m : Nat) (a : Bus Bool (k + m)) :
     (drop m a).toBitVec = a.toBitVec.extractLsb' m k := by
   ext i h; simp [drop, show m + i < k + m by omega]
+
+/-- `append hi lo` evaluates to `hi ++ lo`. The proof compares bit `i` and splits with `by_cases`
+on `i < m` versus `i ≥ m`. Bits below `m` come from `lo`, and bits from `m` up come from `hi`. -/
+@[simp] theorem toBitVec_append (hi : Bus Bool k) (lo : Bus Bool m) :
+    (append hi lo).toBitVec = hi.toBitVec ++ lo.toBitVec := by
+  ext i h; by_cases hm : i < m <;> simp [append, hm, BitVec.getElem_append]
 
 /-- `zeroExtend false` pads `a` with zeros in the high bits. Bit `i` comes from `a` when `i < m`
 and is 0 otherwise. The proof compares bit `i` and splits with `by_cases` on `i < m` versus
