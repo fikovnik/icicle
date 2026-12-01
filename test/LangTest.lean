@@ -1,4 +1,5 @@
 import Sw.LangParser
+import Sw.CoreLangLemmas
 import Library
 import Harness
 import Sw.CoreLangPrint
@@ -77,6 +78,17 @@ fun loop(key):
   "'f' is a parameter with the name of its function"
 #guard msg (core (parse "" "var ctl\nfun setup():\n  skip\nfun loop(key):\n  skip")) ==
   "'ctl' is the name of a port"
+#guard msg (core (parse ""
+    "fun f(a, a):\n  return a\nfun setup():\n  skip\nfun loop(key):\n  skip")) ==
+  "'a' is a duplicate parameter of 'f'"
+#guard msg (core (parse "" "var a = a\nfun setup():\n  skip\nfun loop(key):\n  skip")) ==
+  "'a' is not declared before this use"
+-- Shifts of 16 bits or more fold directly to 0, and constant array indices fold to `var`/`set`.
+#guard match core (parse ""
+    "var a[2] = [10, 20]\nfun setup():\n  a[0] = (a[1] << 16) + (a[1] >> 1000)\nfun loop(key):\n  skip") with
+  | .ok P => (start P).mem 0#10 == 0 && (start P).mem 1#10 == 20 &&
+      P.setup.only (fun a => a.toNat < 2)
+  | .error _ => false
 
 /-! ## 2. The library on a screen of 8 x 4 pixels -/
 
