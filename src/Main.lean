@@ -1,14 +1,13 @@
 import Sw.CompilerCorrect
 import Hw.Computer
-import SnakeCorrect
 
 /-!
 # The end-to-end theorem
 
 The compiled program on the computer circuit behaves as the source program does. This file
-composes the compiler proof (`Sw/`) with the hardware proof (`Hw/`). It is the only file that
-imports both. `snake_computer` adds the game proof (`app/SnakeCorrect.lean`). It shows that the
-game on the computer circuit follows the rules of the game.
+composes the compiler proof (`Sw/`) with the hardware proof (`Hw/`). It is the only file in `src/`
+that imports both. Game-specific theorems (`app/SnakeCorrect.lean` and `app/PongCorrect.lean`)
+import this file to lift their game proofs onto the computer circuit.
 -/
 
 namespace Compiler
@@ -83,7 +82,8 @@ theorem compile_computer (P : Program) (p : Asm.Program) (hc : compile P = .ok p
 read latches `ir`, `c`, and `m` (as in the Verilog module `machine`, which does not initialize
 them). Its only premise is that `P` compiles to `p`.
 
-`snake_computer` uses this theorem to run the compiled game from hardware startup.
+Game proofs in `app/` (`Snake.Correct.snake_computer`, `Pong.Correct.pong_computer`) use this
+theorem to run compiled games from hardware startup.
 
 The proof is one line because `{ Hw.Computer.start with ir, c, m }` satisfies both start premises
 of `compile_computer`. Its phase is `false` (`rfl`), and `Hw.Computer.start_abs_read` gives the
@@ -102,39 +102,9 @@ theorem end_to_end (P : Program) (p : Asm.Program) (hc : compile P = .ok p) (x :
           (∀ a : Addr, (M (t k)).ram (a.setWidth 16) = s.mem a) ∧ log rom M (t k) = s.out :=
   compile_computer P p hc x { Hw.Computer.start with ir, c, m } rfl (Hw.Computer.start_abs_read ir c m)
 
--- The premise of `snake_computer` is about the game program that `emit` writes to the ROM.
-#guard (Snake.rom Snake.board).toOption.map (·.code) ==
-  (compile Snake.Correct.prog).toOption.map (·.code)
-
-/-- The game on the computer circuit follows the rules of the game (`app/SnakeSpec.lean`). Here
-`p` is the compiled program of `Snake.Correct.prog` on `board`. `M j` is the ISA state after
-`2 * j` clock edges from `Hw.Computer.start` with arbitrary initial read latches `ir`, `c`, and
-`m`. Frame `i` reads the input word `x (2 * t i + 1)`. At time `t k`, the food is on a free cell,
-and the RAM grid shows the spec game at frame `k`.
-
-This is the final end-to-end theorem of the project.
-
-The proof composes `end_to_end` and `Snake.Correct.follows`. `end_to_end` gives the frame
-times `t` and states that the RAM below `0x400` at time `t k` equals the source memory at frame
-`k`. `follows` gives the food cells and shows that the source memory displays the game. -/
-theorem snake_computer (p : Asm.Program) (hc : compile Snake.Correct.prog = .ok p) (x : Nat → Word)
-    (ir c m : Word) :
-    let M : Nat → State := fun j =>
-      (Hw.Computer.run Hw.Computer.fn p.rom x { Hw.Computer.start with ir, c, m } (2 * j)).abs
-    ∃ t : Nat → Nat, (∀ k, t k < t (k + 1)) ∧ ∃ foods : Nat → Snake.Spec.Cell, ∀ k,
-      let g := Snake.Spec.run Snake.board (fun i => x (2 * t i + 1)) foods k
-      g.FoodOk Snake.board ∧
-        Snake.Spec.Shows Snake.board Snake.Correct.grid (fun a => (M (t k)).ram (a.setWidth 16)) g := by
-  -- `obtain` destructures an existential or a conjunction into named parts, and `-` discards a
-  -- part. `end_to_end` gives the pin-register fact, the frame times `t`, the per-step invariant,
-  -- and the state agreement `h` at each frame `k`.
-  obtain ⟨-, t, ht, -, h⟩ := end_to_end _ p hc x ir c m
-  -- `follows` takes the second-edge input words `fun i => x (2 * t i + 1)` sampled at the frame
-  -- times `t`. It returns the food cells `foods` and the game invariant `hf` for the source run.
-  obtain ⟨foods, hf⟩ := Snake.Correct.follows fun i => x (2 * t i + 1)
-  -- `simpa [(h k).1] using hf k` simplifies the goal and `hf k` with `(h k).1`, then closes the
-  -- goal with `hf k`. At each frame `k`, `(h k).1` states that the hardware RAM below `0x400` at
-  -- time `t k` equals the source memory at frame `k`.
-  exact ⟨t, ht, foods, fun k => by simpa [(h k).1] using hf k⟩
+-- The end-to-end theorem uses only the three permitted Lean axioms.
+/-- info: 'Compiler.end_to_end' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms end_to_end
 
 end Compiler
