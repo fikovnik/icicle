@@ -7,8 +7,13 @@ ICEPROG ?= external/iCE40HX1K-EVB/programmer/iceprogduino/iceprogduino
 PORT ?= $(wildcard /dev/cu.usbmodem*)
 # iCE40 simulation models from `yosys`. The board test bench needs `SB_GB`.
 CELLS = $(shell yosys-config --datdir)/ice40/cells_sim.v
+# The Graphviz `dot` program is in the `yosys` bin folder, not in `PATH`. As a result,
+# `yosys show -format svg` fails, and `make viz` runs `DOT` on the `.dot` file from `yosys`.
+DOT ?= $(shell yosys-config --bindir)/dot
+# The parts that `make viz` draws standalone.
+PARTS = fulladder adder decoder alu
 
-.PHONY: build test emit sim bitstream flash board flash-board computer game flash-game clean
+.PHONY: build test emit sim bitstream flash board flash-board computer game flash-game viz clean
 
 build:
 	lake build
@@ -100,6 +105,42 @@ flash-game:
 	@test -f build/games/$(GAME).bin || { echo "build/games/$(GAME).bin is missing: run make game GAME=<name>"; exit 1; }
 	$(ICEPROG) -I $(PORT) build/games/$(GAME).bin
 	$(ICEPROG) -I $(PORT) -c build/games/$(GAME).bin
+
+# `make viz` writes SVG circuit diagrams to `build/viz/`. It also reads
+# `build/games/board.json` from `make computer`. For each part `M` in `PARTS`, `M.gates.svg`
+# shows the gates in `build/M.v`, which is the NAND netlist that the proofs target. This
+# target skips `opt`, and `proc -noopt` skips `opt_expr`. As a result, the diagram shows
+# every gate. Each NAND gate appears as one `$and` cell and one `$not` cell.
+#
+# `M.placed.svg` and `M.routed.svg` show the standalone chip layout of each part with no pin
+# file. They show the LUT cells that `yosys` synthesizes from the NAND netlist. Because
+# `yosys` optimizes the whole computer as one netlist, a part has a different layout inside
+# the computer.
+#
+# `machine.svg` shows module `machine` with `computer` as one block. Without `-defer`, `yosys`
+# reads the ROM file when it reads `machine.v`, and the default `rom.hex` is not in this
+# folder. With `read_verilog -defer`, `yosys` reads the ROM file during the hierarchy pass,
+# after `chparam` sets `ROM` to `build/board.hex`. `board.placed.svg` and `board.routed.svg`
+# show the layout of `build/games/board.json`. Because `nextpnr-ice40` uses a fixed seed,
+# these diagrams match the layout from `make computer`.
+viz: emit
+	@test -f build/games/board.json || { echo "build/games/board.json is missing: run make computer"; exit 1; }
+	mkdir -p build/viz
+	for m in $(PARTS); do \
+		yosys -q \
+			-p "read_verilog build/$$m.v; proc -noopt; opt_clean -purge; rename -hide w:w*; show -format dot -notitle -prefix build/viz/$$m.gates $$m" && \
+		$(DOT) -Tsvg build/viz/$$m.gates.dot -o build/viz/$$m.gates.svg && \
+		yosys -q -p "synth_ice40 -top $$m -json build/viz/$$m.json" build/$$m.v && \
+		nextpnr-ice40 -q --hx1k --package vq100 --json build/viz/$$m.json \
+			--placed-svg build/viz/$$m.placed.svg --routed-svg build/viz/$$m.routed.svg \
+			--log build/viz/$$m.nextpnr.log || exit 1; \
+	done
+	yosys -q \
+		-p 'read_verilog -defer build/computer.v build/machine.v; chparam -set ROM "build/board.hex" machine; hierarchy -top machine; proc; opt_clean; memory_collect; show -format dot -notitle -prefix build/viz/machine machine'
+	$(DOT) -Tsvg build/viz/machine.dot -o build/viz/machine.svg
+	nextpnr-ice40 -q --hx1k --package vq100 --pcf build/board.pcf --json build/games/board.json \
+		--placed-svg build/viz/board.placed.svg --routed-svg build/viz/board.routed.svg \
+		--log build/viz/board.nextpnr.log
 
 clean:
 	rm -rf build
