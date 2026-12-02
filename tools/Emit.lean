@@ -23,6 +23,8 @@ are the list `Demo.want`. The `#guard` of `test/DemoTest.lean` compares `Demo.wa
 of `Demo.sim` on `Harness.Mach.step`. For Snake, it writes the ROM words and the listing of
 `Snake.board`, the ROM words of `Snake.sim`, and a second test bench of the board. Its expected
 bytes and its button presses come from the machine run `Snake.bench`.
+For the diagrams of `make viz`, it also writes three modules: the full adder, the adder, and the
+four decoders of the CPU.
 
 It also writes the games to `build/games/`. For each game `<name>` of the list `games`, it writes
 `<name>.hex` (the ROM words of the program for the board) and `<name>.lst` (the listing). For each
@@ -43,6 +45,30 @@ def games : List (String × Except String Asm.Program × Option String) :=
    ("snake", Snake.rom Snake.board, some (Snake.game Snake.board)),
    ("pong", Pong.rom Pong.board, some (Pong.game Pong.board))]
 
+/-- The full adder as one circuit from 3 wires: `a` is bit 0, `b` is bit 1, and the carry-in is
+bit 2. Bit 0 of the output is the sum, and bit 1 is the carry-out, the same as in `demo`. The
+module `fulladder` is only for the diagrams of `make viz`. It does not go to the board, and it has
+no theorem and no test bench. -/
+def fullAdderFlat {V : Type} (i : Bus V 3) : Circuit V (Bus V 2) := do
+  let (c, s) ← fullAdder i[0] i[1] i[2]
+  pure (.cons s (.cons c .nil))
+
+/-- The 16-bit adder as one circuit from 33 wires: `a` is bits 0 to 15, `b` is bits 16 to 31, and
+the carry-in is bit 32. The output is the sum in bits 0 to 15 and the carry-out in bit 16. The
+module `adder` is only for the diagrams of `make viz`. It does not go to the board, and it has no
+theorem and no test bench. -/
+def adderFlat {V : Type} (i : Bus V 33) : Circuit V (Bus V 17) := do
+  let (c, s) ← adder (i.take 16) ((i.take 32).drop 16) i[32]
+  pure (.append (.cons c .nil) s)
+
+/-- The four decoders of `cpu` on the same instruction word `ir`, as one circuit. The output is
+the column `Sel.t` in bits 0 to 2, `Sel.pc` in bits 3 to 5, `Sel.stk` in bits 6 and 7, and
+`Sel.dw` in bits 8 and 9. The module `decoder` is only for the diagrams of `make viz`. It does not
+go to the board, and it has no theorem and no test bench. -/
+def decoderFlat {V : Type} (ir : Bus V 16) : Circuit V (Bus V 10) := do
+  pure (.append (← decoder Sel.dw ir) (.append (← decoder Sel.stk ir)
+    (.append (← decoder Sel.pc ir) (← decoder Sel.t ir))))
+
 /-- The program writes the files. The pin file of the demo takes the pins of BUT1, BUT2, LED1, and
 LED2 from `Board.pins`. The test bench of the machine runs two clock edges for each instruction of
 the test program, and 4 more edges in the halt loop. The test bench of the board runs all the
@@ -56,6 +82,9 @@ def main : IO Unit := do
   let ps := Demo.presses.map fun (pin, _, n) => (pin, n)
   IO.FS.createDirAll "build"
   IO.FS.writeFile "build/alu.v" (verilog "alu" aluFlat)
+  IO.FS.writeFile "build/fulladder.v" (verilog "fulladder" fullAdderFlat)
+  IO.FS.writeFile "build/adder.v" (verilog "adder" adderFlat)
+  IO.FS.writeFile "build/decoder.v" (verilog "decoder" decoderFlat)
   IO.FS.writeFile "build/alu_tb.v" (testbench "alu" aluFlat aluVectors)
   IO.FS.writeFile "build/demo.v" (verilog "demo" demo)
   IO.FS.writeFile "build/demo_tb.v" (testbench "demo" demo [0, 1, 2, 3])
